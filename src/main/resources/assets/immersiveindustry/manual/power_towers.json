@@ -1,0 +1,4 @@
+{
+  "cooling_tower": {"type": "multiblock", "name": "immersiveindustry:multiblocks/cooling_tower"},
+  "electric_cooling_tower": {"type": "multiblock", "name": "immersiveindustry:multiblocks/electric_cooling_tower"}
+}

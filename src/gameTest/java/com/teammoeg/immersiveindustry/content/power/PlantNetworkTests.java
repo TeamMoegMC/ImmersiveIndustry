@@ -1,0 +1,337 @@
+package com.teammoeg.immersiveindustry.content.power;
+
+import blusunrize.immersiveengineering.api.IEEnums.IOSideConfig;
+import blusunrize.immersiveengineering.api.wires.*;
+import blusunrize.immersiveengineering.common.blocks.generic.ConnectorBlock;
+import blusunrize.immersiveengineering.common.blocks.metal.*;
+import com.teammoeg.immersiveindustry.IIMain;
+import net.minecraft.core.*;
+import net.minecraft.gametest.framework.*;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraftforge.common.capabilities.ForgeCapabilities;
+import net.minecraftforge.fluids.FluidStack;
+import net.minecraftforge.fluids.capability.IFluidHandler;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import static com.teammoeg.immersiveindustry.content.power.Power.*;
+import static com.teammoeg.immersiveindustry.content.power.Power.Kind.*;
+import static com.teammoeg.immersiveindustry.content.power.PowerGameTests.*;
+import static net.minecraft.core.Direction.*;
+import static net.minecraftforge.fluids.capability.IFluidHandler.FluidAction.*;
+
+@GameTestHolder(IIMain.MODID)
+@PrefixGameTestTemplate(false)
+public final class PlantNetworkTests {
+    private static BlockState ie(String name) {
+        return ForgeRegistries.BLOCKS.getValue(new ResourceLocation("immersiveengineering", name)).defaultBlockState();
+    }
+
+    private static void pump(GameTestHelper h, BlockPos source, Direction face) {
+        var level = h.getLevel();
+        var pos = source.relative(face);
+        Direction outlet = face == UP ? NORTH : DOWN;
+        var state = ie("fluid_pump");
+        level.setBlockAndUpdate(pos, state);
+        var pump = (FluidPumpBlockEntity)level.getBlockEntity(pos);
+        pump.placeDummies(null, state);
+        for (Direction side : Direction.values()) {
+            if (side == UP) continue;
+            IOSideConfig target = side == face.getOpposite() ? IOSideConfig.INPUT :
+                side == outlet ? IOSideConfig.OUTPUT : IOSideConfig.NONE;
+            for (int i=0; i<3 && pump.getSideConfig(side)!=target; i++) pump.toggleSide(side,null);
+            h.assertTrue(pump.getSideConfig(side)==target,"Pump config " + side);
+        }
+        level.setBlockAndUpdate(pos.above(2), Blocks.REDSTONE_BLOCK.defaultBlockState());
+    }
+
+    private static void pipe(GameTestHelper h, BlockPos pos) {
+        h.getLevel().setBlockAndUpdate(pos,ie("fluid_pipe"));
+    }
+
+    private static ConnectionPoint connector(GameTestHelper h, BlockPos pos) {
+        h.getLevel().setBlockAndUpdate(pos, ie("connector_lv").setValue(ConnectorBlock.DEFAULT_FACING_PROP, DOWN));
+        var be = h.getLevel().getBlockEntity(pos);
+        h.assertTrue(be instanceof EnergyConnectorBlockEntity && be.getCapability(ForgeCapabilities.ENERGY, DOWN).isPresent(),
+            "LV connector missing at "+pos);
+        return new ConnectionPoint(pos,0);
+    }
+
+    private static void wire(GameTestHelper h, ConnectionPoint source, ConnectionPoint sink) {
+        var network = GlobalWireNetwork.getNetwork(h.getLevel());
+        network.addConnection(new Connection(WireType.COPPER,source,sink,network));
+    }
+
+    private static IFluidHandler fluid(GameTestHelper h, BlockPos pos, Direction face) {
+        var tile = h.getLevel().getBlockEntity(pos);
+        h.assertTrue(tile instanceof PlantTerminal.Contact, "missing terminal at "+pos);
+        h.assertTrue(!tile.getCapability(ForgeCapabilities.FLUID_HANDLER, face.getOpposite()).isPresent(),
+            "wrong face accepted at "+pos);
+        var handler = tile.getCapability(ForgeCapabilities.FLUID_HANDLER, face).orElseThrow(IllegalStateException::new);
+        h.assertTrue(handler.getTanks()==1, "terminal exposes multiple tanks at "+pos);
+        return handler;
+    }
+
+    private static void checkRoot(GameTestHelper h, Plant plant) {
+        for (Direction face : new Direction[]{null, UP, DOWN, NORTH, EAST, SOUTH, WEST}) {
+            boolean water = plant.kind == COOLING_TOWER && face == NORTH;
+            var fluid = plant.getCapability(ForgeCapabilities.FLUID_HANDLER, face);
+            h.assertTrue(fluid.isPresent()==water
+                    && !plant.getCapability(ForgeCapabilities.ENERGY, face).isPresent()
+                    && !plant.getCapability(ForgeCapabilities.ITEM_HANDLER, face).isPresent(),
+                "unexpected controller access " + plant.kind + " " + face);
+            if (water) {
+                var inlet = fluid.orElseThrow(IllegalStateException::new);
+                h.assertTrue(inlet.getTanks()==1 && inlet.fill(new FluidStack(Fluids.WATER,25), EXECUTE)==25
+                    && inlet.fill(new FluidStack(WARM.get(),300), EXECUTE)==0 && inlet.drain(25, EXECUTE).isEmpty(),
+                    "natural tower controller must only accept make-up water");
+            }
+        }
+    }
+
+    @GameTest(template="power_lab")
+    public static void onlyMarkedSockets(GameTestHelper h) {
+        var world = h.getLevel();
+        for (Kind kind : Kind.values()) {
+            int i = kind.ordinal();
+            var relative = new BlockPos(4+6*(i%5), 1, i<5 ? 1 : 5);
+            var pos = h.absolutePos(relative);
+            Plant p = machine(h, kind, relative);
+            checkRoot(h, p);
+            var shape = PlantStructure.of(kind);
+            for (int n=shape.start; n<shape.end; n++) {
+                if (!shape.contains(n)) continue;
+                var socket = shape.socket(n);
+                var tile = world.getBlockEntity(pos.offset(PlantStructure.offset(NORTH,n)));
+                h.assertTrue((tile instanceof PlantTerminal.Contact)==(socket!=null), "wrong terminal " + kind + " " + n);
+                if (socket==null) continue;
+                for (Direction face : new Direction[]{null, UP, DOWN, NORTH, EAST, SOUTH, WEST}) {
+                    boolean open = face == socket.outward(NORTH);
+                    boolean power = false, items = false, fluids = false;
+                    switch (socket.channel()) {
+                        case POWER_IN, POWER_OUT -> power = open;
+                        case SALT, FUEL, RECOVERY -> items = open;
+                        case INPUT, SECOND, OUTPUT, RETURN -> fluids = open;
+                        case REDSTONE -> {}
+                    }
+                    h.assertTrue(tile.getCapability(ForgeCapabilities.ENERGY, face).isPresent()==power
+                            && tile.getCapability(ForgeCapabilities.ITEM_HANDLER, face).isPresent()==items
+                            && tile.getCapability(ForgeCapabilities.FLUID_HANDLER, face).isPresent()==fluids,
+                        "wrong socket capability " + kind + " " + n + " " + face);
+                }
+            }
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=60)
+    public static void towerClearance(GameTestHelper h) {
+        var world = h.getLevel();
+        var origin = new BlockPos(6,1,2);
+        var corner = h.absolutePos(origin.offset(2,0,0));
+        var waist = h.absolutePos(origin.offset(-2,3,2));
+        world.setBlockAndUpdate(corner, Blocks.STONE.defaultBlockState());
+        var natural = machine(h, COOLING_TOWER, origin);
+        var fan = machine(h, ELECTRIC_COOLING_TOWER, new BlockPos(16,1,2));
+        world.setBlockAndUpdate(waist, Blocks.STONE.defaultBlockState());
+        var water = natural.getCapability(ForgeCapabilities.FLUID_HANDLER, NORTH).orElseThrow(IllegalStateException::new);
+        h.runAfterDelay(15, () -> {
+            h.assertTrue(world.getBlockEntity(natural.getBlockPos())==natural && !natural.isRemoved(),
+                "exterior decoration dismantled the tower");
+            world.setBlockAndUpdate(natural.getBlockPos().offset(0,3,2), Blocks.STONE.defaultBlockState());
+            world.setBlockAndUpdate(fan.getBlockPos().offset(0,1,1), Blocks.STONE.defaultBlockState());
+        });
+        h.runAfterDelay(30, () -> {
+            for (Plant tower : new Plant[]{natural,fan}) {
+                var pos = tower.getBlockPos();
+                h.assertTrue(tower.isRemoved() && world.getBlockState(pos).is(PlantAssembly.material(tower.kind,-1))
+                        && !PlantAssembly.tryForm(world,pos,NORTH,h.makeMockSurvivalPlayer()),
+                    "blocked tower remained formed or reassembled " + tower.kind);
+            }
+            h.assertTrue(water.fill(new FluidStack(Fluids.WATER,25),EXECUTE)==0, "stale make-up water capability");
+            h.assertTrue(world.getBlockState(corner).is(Blocks.STONE) && world.getBlockState(waist).is(Blocks.STONE),
+                "exterior blocks overwritten by disassembly");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="power_lab")
+    public static void heatMachinesHaveNoElectricalContacts(GameTestHelper h) {
+        int x = 4;
+        for (Kind kind : new Kind[]{SOLID_COMBUSTOR, LIQUID_COMBUSTOR, GAS_COMBUSTOR, LP_BOILER, HP_BOILER}) {
+            Plant plant = machine(h, kind, new BlockPos(x,2,3));
+            x += 5;
+            var root = plant.getBlockPos();
+            var shape = PlantStructure.of(kind);
+            h.assertTrue(plant.batch.energy()==0 && !plant.getCapability(ForgeCapabilities.ENERGY).isPresent(),
+                "unexpected FE requirement or controller on " + kind);
+            for (int i=shape.start; i<shape.end; i++) {
+                if (!shape.contains(i)) continue;
+                var tile = h.getLevel().getBlockEntity(root.offset(PlantStructure.offset(NORTH,i)));
+                if (tile==null) continue;
+                for (Direction face : Direction.values())
+                    h.assertTrue(!tile.getCapability(ForgeCapabilities.ENERGY,face).isPresent(), "FE on " + kind + " part " + i);
+            }
+            if (plant.batch.isCombustor()) {
+                var salt = h.getLevel().getBlockEntity(root.offset(-1,1,2));
+                h.assertTrue(salt!=null && salt.getCapability(ForgeCapabilities.ITEM_HANDLER,SOUTH).isPresent(),
+                    "missing rear salt input " + kind);
+                if (kind==SOLID_COMBUSTOR) {
+                    for (int col=0; col<3; col++) for (int row=0; row<3; row++) {
+                        var hopper = h.getLevel().getBlockEntity(root.offset(-col,2,row));
+                        h.assertTrue(hopper!=null && hopper.getCapability(ForgeCapabilities.ITEM_HANDLER,UP).isPresent(),
+                            "missing hopper input " + col + "," + row);
+                    }
+                } else fluid(h,root.offset(-2,0,0),NORTH);
+            }
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=180)
+    public static void distributedSaltLoop(GameTestHelper h) {
+        Plant burner = machine(h,LIQUID_COMBUSTOR,new BlockPos(5,2,3));
+        Plant boiler = machine(h,LP_BOILER,new BlockPos(15,2,3));
+        // Independent model coordinates: neither pump nor pipe touches a controller.
+        pump(h,h.absolutePos(new BlockPos(5,2,5)),EAST);
+        pump(h,h.absolutePos(new BlockPos(13,2,5)),WEST);
+        for (int x=2; x<=16; x++) pipe(h,h.absolutePos(new BlockPos(x,1,5)));
+        for (int y=1; y<=3; y++) pipe(h,h.absolutePos(new BlockPos(2,y,4)));
+        for (int y=1; y<=2; y++) pipe(h,h.absolutePos(new BlockPos(16,y,4)));
+        h.runAfterDelay(6, () -> {
+            var cold = fluid(h,h.absolutePos(new BlockPos(3,3,4)),WEST);
+            var fuel = fluid(h,h.absolutePos(new BlockPos(3,2,3)),NORTH);
+            var water = fluid(h,h.absolutePos(new BlockPos(15,3,6)),EAST);
+            var diesel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel"));
+            h.assertTrue(cold.fill(new FluidStack(diesel,10),EXECUTE)==0 && fuel.fill(new FluidStack(SALT.get(),100),SIMULATE)==0,
+                "salt and fuel ports crossed");
+            h.assertTrue(cold.fill(new FluidStack(SALT.get(),100),SIMULATE)==100 && burner.reading(1)==0,
+                "simulated fill changed the reservoir");
+            h.assertTrue(cold.fill(new FluidStack(SALT.get(),100),EXECUTE)==100 && cold.drain(100,EXECUTE).isEmpty()
+                && fuel.fill(new FluidStack(diesel,10),EXECUTE)==10 && water.fill(new FluidStack(Fluids.WATER,100),EXECUTE)==100,
+                "independent inputs failed");
+        });
+        h.runAfterDelay(120, () -> {
+            var steam = fluid(h,h.absolutePos(new BlockPos(14,5,5)),UP);
+            h.assertTrue(steam.fill(new FluidStack(Fluids.WATER,100),EXECUTE)==0
+                && steam.drain(100,SIMULATE).getAmount()==100 && steam.drain(new FluidStack(LP.get(),100),EXECUTE).getAmount()==100,
+                "steam output failed");
+            h.assertTrue(burner.reading(1)==100 && burner.reading(3)==0 && burner.reading(5)==0
+                && boiler.reading(1)==0 && boiler.reading(3)==0 && boiler.reading(7)==0, "incomplete IE terminal loop");
+            h.succeed();
+        });
+    }
+
+    // Connect an inlet or pump to the common pipe at y=1, z=2. Top ports run over the front wall.
+    private static void branch(GameTestHelper h, int x, int y, int z, boolean overhead) {
+        for (int row=3; row<=z; row++) pipe(h,h.absolutePos(new BlockPos(x,overhead ? y : 1,row)));
+        for (int layer=2; layer<=y; layer++) pipe(h,h.absolutePos(new BlockPos(x,layer,overhead ? 2 : z)));
+    }
+
+    private static void checkPipe(GameTestHelper h, BlockPos socket, Direction face) {
+        var tile = h.getLevel().getBlockEntity(socket.relative(face));
+        h.assertTrue(tile instanceof FluidPipeBlockEntity pipe && pipe.hasOutputConnection(face.getOpposite()),
+            "IE pipe did not connect to " + socket + " " + face);
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=550)
+    public static void realPipeAndWireLoop(GameTestHelper h) {
+        var level = h.getLevel();
+        Plant burner = machine(h,LIQUID_COMBUSTOR,new BlockPos(4,2,3));
+        Plant boiler = machine(h,HP_BOILER,new BlockPos(9,2,3));
+        Plant hp = machine(h,HP_TURBINE,new BlockPos(14,2,3));
+        Plant lp = machine(h,LP_TURBINE,new BlockPos(19,2,3));
+        Plant tower = machine(h,ELECTRIC_COOLING_TOWER,new BlockPos(25,2,3));
+        Plant[] machines = {burner,boiler,hp,lp,tower};
+        for (int x=1;x<=27;x++) pipe(h,h.absolutePos(new BlockPos(x,1,2)));
+        // Salt loop and water return. The boiler pumps steam from its top socket towards the front.
+        pump(h,burner.getBlockPos().south(2),EAST);
+        pump(h,boiler.getBlockPos().offset(-2,0,2),WEST);
+        pump(h,boiler.getBlockPos().offset(-1,3,2),UP);
+        branch(h,1,3,4,false);
+        branch(h,5,1,5,false);
+        branch(h,6,1,5,false);
+        branch(h,8,6,4,true);
+        branch(h,10,2,4,false);
+        branch(h,10,3,6,false);
+        for (Plant turbine : new Plant[]{hp,lp}) {
+            var root = turbine.getBlockPos();
+            int x = turbine==hp ? 14 : 19;
+            pump(h,root.offset(-2,1,3),WEST);
+            pump(h,root.offset(-1,1,4),SOUTH);
+            branch(h,x-3,2,6,false);
+            branch(h,x-1,2,8,false);
+            branch(h,x-1,5,4,true);
+            branch(h,x+1,3,6,false);
+        }
+        pump(h,tower.getBlockPos().offset(-1,0,1),WEST);
+        branch(h,23,1,4,false);
+        branch(h,27,2,4,false);
+        var destination = h.absolutePos(new BlockPos(9,4,1));
+        level.setBlockAndUpdate(destination,ie("capacitor_lv"));
+        var cap = (CapacitorBlockEntity)level.getBlockEntity(destination);
+        for (int i=0;i<3 && cap.getSideConfig(UP)!=IOSideConfig.INPUT;i++) cap.toggleSide(UP,h.makeMockSurvivalPlayer());
+        var hpOut = connector(h,hp.getBlockPos().offset(-1,3,3));
+        var lpOut = connector(h,lp.getBlockPos().offset(0,3,3));
+        var towerIn = connector(h,tower.getBlockPos().offset(0,3,1));
+        var capIn = connector(h,destination.above());
+        h.runAfterDelay(6, () -> {
+            wire(h,hpOut,capIn);
+            wire(h,lpOut,towerIn);
+            checkPipe(h,burner.getBlockPos().offset(-2,1,1),WEST);
+            checkPipe(h,boiler.getBlockPos().south(),EAST);
+            checkPipe(h,boiler.getBlockPos().offset(0,1,3),EAST);
+            checkPipe(h,tower.getBlockPos().offset(1,0,1),EAST);
+            // Initial charge through the actual sockets. Both turbine inputs share the return pipe.
+            var salt = fluid(h,burner.getBlockPos().offset(-2,1,1),WEST);
+            var diesel = fluid(h,burner.getBlockPos().west(2),NORTH);
+            var water = fluid(h,boiler.getBlockPos().offset(0,1,3),EAST);
+            var fuel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel"));
+            h.assertTrue(salt.fill(new FluidStack(SALT.get(),300),EXECUTE)==300
+                && diesel.fill(new FluidStack(fuel,150),EXECUTE)==150
+                && water.fill(new FluidStack(Fluids.WATER,300),EXECUTE)==300, "initial fuel, water or salt rejected");
+            for (Plant turbine : new Plant[]{hp,lp}) {
+                checkPipe(h,turbine.getBlockPos().offset(-1,2,1),UP);
+                checkPipe(h,turbine.getBlockPos().offset(0,1,3),EAST);
+                var cooling = fluid(h,turbine.getBlockPos().offset(0,1,3),EAST);
+                int charge = turbine==hp ? 150 : 600;
+                h.assertTrue(cooling.fill(new FluidStack(COOL.get(),charge),EXECUTE)==charge,"coolant rejected");
+            }
+        });
+        // Fifteen heating batches finish before any of the returned salt can freeze.
+        h.runAfterDelay(300, () -> {
+            int liquid = burner.reading(1);
+            System.out.printf("II IE liquid return=%d mB fuel=%d mB%n", liquid, burner.reading(3));
+            h.assertTrue(burner.reading(3)==0 && liquid==300, "incomplete liquid return before cooldown");
+        });
+        h.runAfterDelay(420, () -> {
+            int received = cap.getCapability(ForgeCapabilities.ENERGY,UP).orElseThrow(IllegalStateException::new).getEnergyStored();
+            int fan = power(tower).getEnergyStored();
+            for (Plant p:machines)
+                System.out.printf("II IE %s tanks=%d,%d,%d,%d FE=%d%n",p.kind,p.reading(1),p.reading(3),p.reading(5),p.reading(7),p.reading(8));
+            System.out.printf("II IE LV stored=%d tower=%d%n",received,fan);
+            // By tick 420 some of the returned salt can already have frozen after fuel ran out.
+            var frozen = burner.salt.getStackInSlot(0);
+            h.assertTrue(frozen.isEmpty() || frozen.is(FROZEN_SALT.get()), "unexpected salt output");
+            int returnedSalt = burner.reading(1) + frozen.getCount() * PlantBatch.SALT_MB;
+            System.out.printf("II IE cooled salt=%d mB + %d items, buffer=%d mB%n",
+                burner.reading(1), frozen.getCount(), burner.reading(13));
+            h.assertTrue(returnedSalt==300 && burner.reading(13)==0,
+                "salt return: liquid=" + burner.reading(1) + " frozen=" + frozen.getCount() + " buffer=" + burner.reading(13));
+            h.assertTrue(boiler.reading(3)==300,"condensate did not return");
+            h.assertTrue(hp.reading(3)+lp.reading(3)==750,"coolant did not return");
+            for (Plant p : machines) {
+                h.assertTrue(p.reading(5)==0 && p.reading(7)==0,"output blocked: "+p.kind);
+                if (p!=burner) h.assertTrue(p.reading(1)==0,"unprocessed feed: "+p.kind);
+            }
+            int high = 10*hp.batch.energy(), low = 10*lp.batch.energy();
+            h.assertTrue(received>high*.9 && received<=high,"LV capacitor energy "+received);
+            h.assertTrue(fan+2400>low*.9 && fan+2400<=low,"LV cooling tower energy "+fan);
+            h.succeed();
+        });
+    }
+}

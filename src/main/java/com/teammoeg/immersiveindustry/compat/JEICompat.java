@@ -44,6 +44,7 @@ import com.teammoeg.immersiveindustry.content.rotarykiln.RotaryKilnRecipe;
 import com.teammoeg.immersiveindustry.content.rotarykiln.RotaryKilnScreen;
 
 import mezz.jei.api.IModPlugin;
+import com.teammoeg.immersiveindustry.content.power.PlantCategory;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.helpers.IGuiHelper;
 import mezz.jei.api.registration.IGuiHandlerRegistration;
@@ -65,6 +66,7 @@ public class JEICompat implements IModPlugin {
 
     @Override
     public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
+        PlantCategory.catalysts(registration);
         registration.addRecipeCatalyst(new ItemStack(IIContent.IIBlocks.burning_chamber.get()), CrucibleCategory.UID);
         registration.addRecipeCatalyst(new ItemStack(IIContent.IIBlocks.electrolyzer.get()), ElectrolyzerCategory.UID);
         registration.addRecipeCatalyst(new ItemStack(IIContent.IIMultiblocks.INDUSTRIAL_ELECTROLYZER.blockItem().get()), IndustrialElectrolyzerCategory.UID);
@@ -75,6 +77,7 @@ public class JEICompat implements IModPlugin {
 
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
+        PlantCategory.recipes(registration);
         ClientLevel world = Minecraft.getInstance().level;
         checkNotNull(world, "minecraft world");
         //RecipeManager recipeManager = world.getRecipeManager();
@@ -95,7 +98,8 @@ public class JEICompat implements IModPlugin {
                 new IndustrialElectrolyzerCategory(guiHelper),
                 new RotaryKilnCategory(guiHelper),
                 new CarKilnCategory(guiHelper),
-                new ChemicalCategory(guiHelper)
+                new ChemicalCategory(guiHelper),
+                new PlantCategory(guiHelper)
         );
     }
 

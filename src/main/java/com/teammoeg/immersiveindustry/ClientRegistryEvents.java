@@ -137,6 +137,11 @@ public class ClientRegistryEvents {
             builder.readFromFile(new ResourceLocation(IIMain.MODID, "chemical_reactor"));
             man.addEntry(CATEGORY, builder.create(), 6);
         }
+        // The manual JSON resolves the registered multiblocks and their material lists.
+        man.addEntry(CATEGORY, new ResourceLocation(IIMain.MODID, "power_combustors"), 7);
+        man.addEntry(CATEGORY, new ResourceLocation(IIMain.MODID, "power_boilers"), 8);
+        man.addEntry(CATEGORY, new ResourceLocation(IIMain.MODID, "power_turbines"), 9);
+        man.addEntry(CATEGORY, new ResourceLocation(IIMain.MODID, "power_towers"), 10);
         extras.put("steamTurbineGenerator", () -> IIConfig.SERVER.steamTurbineGenerator.get());
         extras.put("SteamTurbineMaximumInput", () -> IIConfig.SERVER.steamTurbineInputMax.get());
         extras.put("SteamTurbineMinimumInput", () -> IIConfig.SERVER.steamTurbineInputMin.get());

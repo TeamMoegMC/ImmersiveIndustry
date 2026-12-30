@@ -1,0 +1,8 @@
+Combustors
+Thermal power · 3×3×3
+<&solid_combustor>§lSolid fuel§r
+Place a Reinforced Blast Brick at the lower left. For all three builds, use an Engineer's Hammer on the Redstone Engineering Block at the bottom centre of the front face.<np>
+<&liquid_combustor>§lLiquid fuel§r
+Use Copper Sheetmetal at the lower left. Feed fuel at the lower right of the front face and salt at the back.<np>
+<&gas_combustor>§lGas fuel§r
+Use Aluminium Sheetmetal at the lower left. Feed gas at the lower right of the front face. No combustor needs power.

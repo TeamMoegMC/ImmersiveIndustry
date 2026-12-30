@@ -1,0 +1,5 @@
+{
+  "solid_combustor": {"type": "multiblock", "name": "immersiveindustry:multiblocks/solid_combustor"},
+  "liquid_combustor": {"type": "multiblock", "name": "immersiveindustry:multiblocks/liquid_combustor"},
+  "gas_combustor": {"type": "multiblock", "name": "immersiveindustry:multiblocks/gas_combustor"}
+}

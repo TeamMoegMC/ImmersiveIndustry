@@ -1,0 +1,67 @@
+newmtl base
+Kd 1 1 1
+map_Kd immersiveengineering:block/multiblocks/multiblock_base
+
+newmtl crown
+Kd 1 1 1
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete4
+
+newmtl diesel
+Kd 1 1 1
+map_Kd immersiveengineering:block/multiblocks/diesel_generator
+
+newmtl duct
+Kd 1 1 1
+map_Kd immersiveengineering:block/metal_device/fluid_pipe
+
+newmtl furnace
+Kd 1 1 1
+map_Kd immersiveindustry:block/multiblocks/car_kiln_base
+
+newmtl inside
+Kd 0.54 0.56 0.59
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete2
+
+newmtl kiln
+Kd 1 1 1
+map_Kd immersiveindustry:block/multiblocks/rotary_kiln_base
+
+newmtl parts
+Kd 1 1 1
+map_Kd immersiveengineering:block/multiblocks/multiblock_components
+
+newmtl refinery
+Kd 1 1 1
+map_Kd immersiveengineering:block/multiblocks/refinery
+
+newmtl rotor_back
+Kd 0.73 0.73 0.73
+map_Kd immersiveindustry:block/multiblocks/rotary_kiln_base
+
+newmtl shell
+Kd 1 1 1
+map_Kd immersiveindustry:block/multiblocks/car_kiln_shell
+
+newmtl shell0
+Kd 0.89 0.95 1
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete0
+
+newmtl shell1
+Kd 0.89 0.95 1
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete1
+
+newmtl shell2
+Kd 0.89 0.95 1
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete2
+
+newmtl shell3
+Kd 0.89 0.95 1
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete3
+
+newmtl stripe
+Kd 1 0.41 0.29
+map_Kd immersiveengineering:block/stone_decoration/concrete/concrete3
+
+newmtl turbine
+Kd 1 1 1
+map_Kd immersiveindustry:block/multiblocks/steam_turbine

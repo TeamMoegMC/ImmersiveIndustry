@@ -1,0 +1,6 @@
+Cooling Towers
+Thermal power · Coolant
+<&cooling_tower>§lNatural draft§r
+Keep the inside of the 5×5×7 tower clear. For either tower, use an Engineer's Hammer on the Redstone Engineering Block at the bottom centre of the front face.<np>
+<&electric_cooling_tower>§lElectric§r
+Leave the centre of the first two layers empty. Place a Generator Block in the centre of the 3×3 roof. Supply power from above.

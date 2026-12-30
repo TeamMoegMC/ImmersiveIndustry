@@ -1,0 +1,4 @@
+{
+  "lp_boiler": {"type": "multiblock", "name": "immersiveindustry:multiblocks/lp_boiler"},
+  "hp_boiler": {"type": "multiblock", "name": "immersiveindustry:multiblocks/hp_boiler"}
+}

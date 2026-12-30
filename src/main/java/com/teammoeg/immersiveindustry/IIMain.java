@@ -38,6 +38,7 @@ public class IIMain {
         mod.addListener(this::setup);
 //        MinecraftForge.EVENT_BUS.addGenericListener(Block.class,this::onMissing);
         IICreativeTab.register(mod);
+        com.teammoeg.immersiveindustry.content.power.Power.register(mod);
         IIConfig.register();
         IIContent.IIBlocks.BLOCKS.register(mod);
         IIContent.IItems.ITEMS.register(mod);;
@@ -53,6 +54,7 @@ public class IIMain {
     }
     public static void ieInit() {
     	 IIContent.IIMultiblocks.init();
+        com.teammoeg.immersiveindustry.content.power.Power.registerMultiblocks();
     }
 //    public void onMissing(final MissingMappings<Block> ev) {
 //    	ev.getAllMappings().forEach(e->{

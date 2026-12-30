@@ -1,0 +1,6 @@
+Steam Turbine Stages
+3 wide, 5 deep, 3 high
+<&lp_turbine>§lLow pressure§r
+Place an Electrum Coil Block at the lower left. For either turbine, use an Engineer's Hammer on the Redstone Engineering Block at the bottom centre of the front face.<np>
+<&hp_turbine>§lHigh pressure§r
+Use a High-Voltage Coil Block at the lower left. Connect steam and power at the top. Route exhaust from the back to the low-pressure turbine.

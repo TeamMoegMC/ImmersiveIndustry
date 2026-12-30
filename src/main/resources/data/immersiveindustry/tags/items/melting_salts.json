@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "immersiveindustry:solidified_salt",
+    "#forge:dusts/saltpeter",
+    { "id": "#forge:dusts/salt", "required": false },
+    { "id": "#forge:salt", "required": false },
+    { "id": "#forge:salts", "required": false },
+    { "id": "#c:salt", "required": false }
+  ]
+}

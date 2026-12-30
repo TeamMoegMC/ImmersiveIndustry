@@ -1,0 +1,11 @@
+{
+  "parent": "minecraft:block/block",
+  "loader": "forge:obj",
+  "model": "immersiveindustry:models/block/multiblocks/power/gas_combustor.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "emissive_ambient": false,
+  "textures": {
+    "particle": "immersiveengineering:block/metal/sheetmetal_steel"
+  }
+}

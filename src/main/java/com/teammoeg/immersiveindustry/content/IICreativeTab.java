@@ -23,6 +23,7 @@ public class IICreativeTab {
             ()-> CreativeModeTab.builder().icon(()->new ItemStack(IIContent.IIBlocks.electrolyzer.get()))
                     .title(Component.translatable(ITEM_GROUP_NAME))
                     .displayItems((pParameters, pOutput) -> {
+                        com.teammoeg.immersiveindustry.content.power.Power.ITEMS.forEach(i -> pOutput.accept(i.get()));
                         pOutput.accept(IIContent.IIBlocks.electrolyzer.get());
                         pOutput.accept(IIContent.IIBlocks.burning_chamber.get());
                         pOutput.accept(IIContent.IIBlocks.car_kiln_brick.get());

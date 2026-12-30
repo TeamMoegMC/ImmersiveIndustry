@@ -1,0 +1,4 @@
+{
+  "lp_turbine": {"type": "multiblock", "name": "immersiveindustry:multiblocks/lp_turbine"},
+  "hp_turbine": {"type": "multiblock", "name": "immersiveindustry:multiblocks/hp_turbine"}
+}

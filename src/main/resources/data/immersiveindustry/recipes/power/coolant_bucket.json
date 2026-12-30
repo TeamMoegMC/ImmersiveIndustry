@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " I ",
+    "GBG",
+    " I "
+  ],
+  "key": {
+    "I": {
+      "item": "minecraft:ice"
+    },
+    "B": {
+      "item": "minecraft:bucket"
+    },
+    "G": {
+      "item": "minecraft:slime_ball"
+    }
+  },
+  "result": {
+    "item": "immersiveindustry:coolant_bucket"
+  }
+}

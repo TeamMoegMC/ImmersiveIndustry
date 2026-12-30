@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SSS",
+    "SBS",
+    "SCS"
+  ],
+  "key": {
+    "S": {
+      "item": "immersiveengineering:dust_saltpeter"
+    },
+    "B": {
+      "item": "minecraft:bucket"
+    },
+    "C": {
+      "item": "minecraft:blaze_powder"
+    }
+  },
+  "result": {
+    "item": "immersiveindustry:molten_salt_bucket"
+  }
+}

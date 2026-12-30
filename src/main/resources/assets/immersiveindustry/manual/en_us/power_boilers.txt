@@ -1,0 +1,6 @@
+Steam Boilers
+3 wide, 4 deep, 4 high
+<&lp_boiler>§lLow pressure§r
+Place a Light Engineering Block at the lower left. For either boiler, use an Engineer's Hammer on the Redstone Engineering Block at the bottom centre of the front face.<np>
+<&hp_boiler>§lHigh pressure§r
+Use a Heavy Engineering Block at the lower left. Supply water and hot molten salt on the left. Steam exits at the top. Neither boiler needs power.
