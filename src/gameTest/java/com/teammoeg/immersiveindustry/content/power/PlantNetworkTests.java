@@ -7,6 +7,7 @@ import blusunrize.immersiveengineering.common.blocks.metal.*;
 import com.teammoeg.immersiveindustry.IIMain;
 import net.minecraft.core.*;
 import net.minecraft.gametest.framework.*;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -238,8 +239,79 @@ public final class PlantNetworkTests {
             "IE pipe did not connect to " + socket + " " + face);
     }
 
+    @GameTest(template="power_lab", timeoutTicks=260)
+    public static void automaticFluidOutputs(GameTestHelper h) {
+        int delay = 1;
+        for (Kind kind : Kind.values()) for (var front : Direction.Plane.HORIZONTAL) {
+            h.runAfterDelay(delay, () -> checkOutputs(h, kind, front));
+            delay += 6;
+        }
+        h.runAfterDelay(delay, h::succeed);
+    }
+
+    private static void checkOutputs(GameTestHelper h, Kind kind, Direction front) {
+        var level = h.getLevel();
+        var plant = machine(h, kind, new BlockPos(14, 1, front == NORTH ? 3 : 6), front);
+        var root = plant.getBlockPos();
+        var layout = PlantStructure.of(kind);
+        var saved = plant.saveWithoutMetadata();
+        // No inputs: the machine must empty both reservoirs even when idle.
+        var receivers = new java.util.ArrayList<BlockPos>();
+        for (int i = layout.start; i < layout.end; i++) {
+            var socket = layout.socket(i);
+            if (socket == null) continue;
+            boolean returned = socket.channel() == PlantStructure.Channel.RETURN;
+            if (!returned && socket.channel() != PlantStructure.Channel.OUTPUT) continue;
+            var material = returned ? plant.batch.returned() : plant.batch.product();
+            saved.put(returned ? "tank3" : "tank2", new FluidStack(material, 100).writeToNBT(new CompoundTag()));
+            var face = socket.outward(front);
+            var pos = root.offset(PlantStructure.offset(front, i));
+            var source = fluid(h, pos, face);
+            var dest = pos.relative(face);
+            receivers.add(dest);
+            level.setBlockAndUpdate(dest, ie("fluid_placer"));
+            var sink = (FluidPlacerBlockEntity)level.getBlockEntity(dest);
+            var side = face.getOpposite();
+            for (int n=0; n<3 && sink.getSideConfig(side)!=IOSideConfig.INPUT; n++) sink.toggleSide(side,null);
+            sink.tank.setCapacity(37);
+            String label = kind + " " + front + " " + socket.channel();
+            h.runAfterDelay(2, () -> {
+                h.assertTrue(sink.tank.getFluid().getFluid()==material && sink.tank.getFluidAmount()==37
+                    && source.drain(100, SIMULATE).getAmount()==63, "partial transfer " + label);
+                sink.tank.drain(37, EXECUTE);
+                sink.tank.fill(new FluidStack(Fluids.LAVA, 1), EXECUTE);
+            });
+            h.runAfterDelay(4, () -> {
+                h.assertTrue(sink.tank.getFluidAmount()==1 && source.drain(100, EXECUTE).getAmount()==63,
+                    "rejected fluid lost or external drain blocked " + label);
+            });
+        }
+        h.assertTrue(receivers.size()==(plant.batch.returned()==null ? 1 : 2), "missing output " + kind);
+        plant.load(saved);
+        h.runAfterDelay(5, () -> {
+            for (var pos : receivers) level.removeBlock(pos, false);
+            level.removeBlock(root, false);
+            for (int i=layout.start; i<layout.end; i++) if (layout.contains(i))
+                level.removeBlock(root.offset(PlantStructure.offset(front, i)), false);
+        });
+    }
+
     @GameTest(template="power_lab", timeoutTicks=550)
     public static void realPipeAndWireLoop(GameTestHelper h) {
+        pipeAndWireLoop(h, true);
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=550)
+    public static void pumplessPipeAndWireLoop(GameTestHelper h) {
+        pipeAndWireLoop(h, false);
+    }
+
+    private static void outlet(GameTestHelper h, BlockPos socket, Direction face, boolean pumped) {
+        if (pumped) pump(h, socket, face);
+        else pipe(h, socket.relative(face));
+    }
+
+    private static void pipeAndWireLoop(GameTestHelper h, boolean pumped) {
         var level = h.getLevel();
         Plant burner = machine(h,LIQUID_COMBUSTOR,new BlockPos(4,2,3));
         Plant boiler = machine(h,HP_BOILER,new BlockPos(9,2,3));
@@ -248,10 +320,10 @@ public final class PlantNetworkTests {
         Plant tower = machine(h,ELECTRIC_COOLING_TOWER,new BlockPos(25,2,3));
         Plant[] machines = {burner,boiler,hp,lp,tower};
         for (int x=1;x<=27;x++) pipe(h,h.absolutePos(new BlockPos(x,1,2)));
-        // Salt loop and water return. The boiler pumps steam from its top socket towards the front.
-        pump(h,burner.getBlockPos().south(2),EAST);
-        pump(h,boiler.getBlockPos().offset(-2,0,2),WEST);
-        pump(h,boiler.getBlockPos().offset(-1,3,2),UP);
+        // Salt loop and water return. Steam leaves the top socket towards the front.
+        outlet(h,burner.getBlockPos().south(2),EAST,pumped);
+        outlet(h,boiler.getBlockPos().offset(-2,0,2),WEST,pumped);
+        outlet(h,boiler.getBlockPos().offset(-1,3,2),UP,pumped);
         branch(h,1,3,4,false);
         branch(h,5,1,5,false);
         branch(h,6,1,5,false);
@@ -261,14 +333,14 @@ public final class PlantNetworkTests {
         for (Plant turbine : new Plant[]{hp,lp}) {
             var root = turbine.getBlockPos();
             int x = turbine==hp ? 14 : 19;
-            pump(h,root.offset(-2,1,3),WEST);
-            pump(h,root.offset(-1,1,4),SOUTH);
+            outlet(h,root.offset(-2,1,3),WEST,pumped);
+            outlet(h,root.offset(-1,1,4),SOUTH,pumped);
             branch(h,x-3,2,6,false);
             branch(h,x-1,2,8,false);
             branch(h,x-1,5,4,true);
             branch(h,x+1,3,6,false);
         }
-        pump(h,tower.getBlockPos().offset(-1,0,1),WEST);
+        outlet(h,tower.getBlockPos().offset(-1,0,1),WEST,pumped);
         branch(h,23,1,4,false);
         branch(h,27,2,4,false);
         var destination = h.absolutePos(new BlockPos(9,4,1));

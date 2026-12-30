@@ -1,6 +1,7 @@
 package com.teammoeg.immersiveindustry.content.power;
 
 import blusunrize.immersiveengineering.api.IETags;
+import blusunrize.immersiveengineering.api.utils.CapabilityReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
@@ -31,12 +32,15 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
 
     @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state,
                                                                           BlockEntityType<T> type) {
-        // The high-pressure layout includes both low-pressure output positions.
-        // Contact.battery() checks the actual controller and port before pushing.
-        var socket = PlantStructure.HIGH_TURBINE.socket(state.getValue(INDEX));
-        if (level.isClientSide || type != Power.CONTACT.get() || socket == null || socket.channel() != POWER_OUT)
-            return null;
-        return (world, pos, s, be) -> ((Contact)be).push();
+        if (level.isClientSide || type != Power.CONTACT.get()) return null;
+        // Part indices are shared by different layouts. Only potential outputs need a ticker.
+        int index = state.getValue(INDEX);
+        for (var layout : PlantStructure.values()) {
+            var socket = layout.socket(index);
+            if (socket != null && (socket.channel() == OUTPUT || socket.channel() == RETURN || socket.channel() == POWER_OUT))
+                return (world, pos, s, be) -> ((Contact)be).push();
+        }
+        return null;
     }
 
     @Override public boolean canConnectRedstone(BlockState state, BlockGetter world, BlockPos pos, Direction direction) {
@@ -85,6 +89,7 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
     /** Cached capabilities hold this proxy, never a reference to an unloaded or dismantled machine. */
     static final class Contact extends BlockEntity implements IEnergyStorage, IFluidHandler, IItemHandler {
         private LazyOptional<Contact> port = LazyOptional.of(() -> this);
+        private CapabilityReference<IFluidHandler> fluidTarget;
 
         Contact(BlockPos pos, BlockState state) { super(Power.CONTACT.get(), pos, state); }
 
@@ -157,7 +162,7 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
 
         // Controller ports expose two inputs plus one face-selected output at index 2.
         private IFluidHandler fluidPort(Plant p) {
-            return p.port(channel(p) == RETURN ? getBlockState().getValue(FACING).getClockWise() : null);
+            return p.terminalPort(channel(p));
         }
         private int tank(Plant p) {
             if (p == null) return -1;
@@ -202,8 +207,20 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
             return p.battery();
         }
         private void push() {
-            IEnergyStorage source = battery();
-            if (source == null || !source.canExtract() || source.getEnergyStored() == 0) return;
+            Plant p = controller();
+            if (p == null) return;
+            var socket = socket(p);
+            if (socket == null) return;
+            if (socket.channel() == OUTPUT || socket.channel() == RETURN) {
+                if (fluidTarget == null)
+                    fluidTarget = CapabilityReference.forNeighbor(this, ForgeCapabilities.FLUID_HANDLER,
+                        socket.outward(getBlockState().getValue(FACING)));
+                p.terminalPort(socket.channel()).pushTo(fluidTarget);
+                return;
+            }
+            if (socket.channel() != POWER_OUT) return;
+            IEnergyStorage source = p.battery();
+            if (!source.canExtract() || source.getEnergyStored() == 0) return;
             BlockEntity target = level.getBlockEntity(worldPosition.above());
             if (target != null) target.getCapability(ForgeCapabilities.ENERGY, Direction.DOWN).ifPresent(sink -> {
                 int accepted = sink.receiveEnergy(source.extractEnergy(PlantBatch.terminalOutput(), true), false);

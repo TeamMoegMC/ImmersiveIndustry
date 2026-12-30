@@ -4,6 +4,8 @@ import static com.teammoeg.immersiveindustry.content.power.Power.*;
 import static com.teammoeg.immersiveindustry.content.power.Power.Kind.*;
 import static net.minecraftforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE;
 import static net.minecraftforge.fluids.capability.IFluidHandler.FluidAction.SIMULATE;
+import blusunrize.immersiveengineering.api.fluid.FluidUtils;
+import blusunrize.immersiveengineering.api.utils.CapabilityReference;
 import net.minecraft.core.*;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -178,6 +180,10 @@ final class Plant extends BlockEntity {
             ? secondary : main;
     }
 
+    Port terminalPort(PlantStructure.Channel channel) {
+        return channel == PlantStructure.Channel.RETURN ? secondary : main;
+    }
+
     int bufferedSaltItems() { return bufferedSaltMb / PlantBatch.saltMb(); }
 
     private boolean stacksWithFrozen(ItemStack stack) {
@@ -207,9 +213,12 @@ final class Plant extends BlockEntity {
     }
 
     // Internal tank mapping used by the dedicated, single-tank fluid terminals.
-    private final class Port implements IFluidHandler {
-        final int output;
+    final class Port implements IFluidHandler {
+        private final int output;
         Port(int output) { this.output = output; }
+        void pushTo(CapabilityReference<IFluidHandler> target) {
+            FluidUtils.multiblockFluidOutput(target, tanks[output], -1, -1, null);
+        }
         public int getTanks() { return 3; }
         public FluidStack getFluidInTank(int slot) { return tanks[slot == 2 ? output : slot].getFluid(); }
         public int getTankCapacity(int slot) { return tanks[0].getCapacity(); }

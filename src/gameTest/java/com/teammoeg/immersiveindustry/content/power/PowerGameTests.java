@@ -232,18 +232,22 @@ public final class PowerGameTests {
         fill(h, lp, Fluids.WATER, 50);
         fill(h, hp, Fluids.WATER, 35);
         h.assertTrue(PlantBatch.idleTicks()==2400 && PlantBatch.freezeTicks()==100, "unexpected default freeze timers");
-        h.runAfterDelay(25, () -> {
+        // Wait for both batches to finish: running boilers reset the idle timer.
+        var sequence = h.startSequence();
+        sequence.thenWaitUntil(() -> h.assertTrue(!lp.running() && !hp.running()
+                && lp.reading(7)==100 && hp.reading(7)==140, "isolated boilers did not retain their salt returns"));
+        sequence.thenExecute(() -> {
             for (Plant p : plants) nearFreeze(p);
         });
-        int idle = 125, step = PlantBatch.freezeTicks();
+        int step = PlantBatch.freezeTicks();
         Plant solid = plants[0];
-        h.runAfterDelay(idle-20, () -> {
+        sequence.thenExecuteAfter(80, () -> {
             h.assertTrue(solid.reading(15)>=98 && solid.reading(15)<100, "wrong initial cooling progress");
             for (Plant p : plants)
                 h.assertTrue((p == solid ? p.salt : p.frozen).getStackInSlot(0).isEmpty() && p.reading(13)==0,
                     "froze too early "+p.kind);
         });
-        h.runAfterDelay(idle+25, () -> {
+        sequence.thenExecuteAfter(45, () -> {
             h.assertTrue(solid.reading(15)>=20 && solid.reading(15)<=30, "wrong repeat cooling progress");
             for (Plant p : plants) {
                 var stack = (p == solid ? p.salt : p.frozen).getStackInSlot(0);
@@ -257,14 +261,14 @@ public final class PowerGameTests {
                 "cannot recycle frozen salt");
             fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")), 99);
         });
-        h.runAfterDelay(idle+step+25, () -> {
+        sequence.thenExecuteAfter(step, () -> {
             h.assertTrue(solid.salt.getStackInSlot(0).getCount()==2 && solid.reading(15)==0, "shared salt stacking");
             h.assertTrue(lp.reading(1)==50 && lp.reading(7)==0 && lp.reading(13)==0 && lp.frozen.getStackInSlot(0).getCount()==1,
                 "LP hot salt froze");
             h.assertTrue(liquid.reading(5)==100 && liquid.reading(3)==0 && liquid.salt.getStackInSlot(0).isEmpty(),
                 "failed to remelt and heat recovered salt");
         });
-        h.runAfterDelay(idle+2*step+25, () -> {
+        sequence.thenExecuteAfter(step, () -> {
             h.assertTrue(hp.reading(1)==100 && hp.reading(7)==0 && hp.reading(13)==40 && hp.reading(5)==840
                 && hp.frozen.getStackInSlot(0).getCount()==1, "boiler salt or steam imbalance");
             h.assertTrue(liquid.reading(5)==100 && liquid.frozen.getStackInSlot(0).isEmpty(),
@@ -280,8 +284,8 @@ public final class PowerGameTests {
             h.getLevel().getBlockState(recovery).use(h.getLevel(), player, InteractionHand.MAIN_HAND, hit);
             h.assertTrue(player.getMainHandItem().is(FROZEN_SALT.get()) && player.getMainHandItem().getCount()==1
                 && hp.frozen.getStackInSlot(0).isEmpty(), "sneaking did not extract boiler salt");
-            h.succeed();
         });
+        sequence.thenSucceed();
     }
 
     @GameTest(template="power_lab", timeoutTicks=300)
