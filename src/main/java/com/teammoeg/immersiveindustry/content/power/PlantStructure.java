@@ -6,6 +6,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 import static net.minecraft.core.Direction.*;
@@ -151,13 +152,21 @@ enum PlantStructure {
         return PlantAssembly.ie(TowerLayout.material(symbol));
     }
 
-    boolean loaded(Level level, BlockPos origin, Direction front) {
+    BlockPos originFromTrigger(BlockPos trigger, Direction front) {
+        return tower == null ? trigger.relative(front.getClockWise()) : trigger;
+    }
+
+    BoundingBox bounds(BlockPos origin, Direction front) {
         int left = tower == null ? 0 : tower.radius;
         BlockPos a = origin.relative(front.getClockWise(), left);
-        BlockPos b = origin.relative(front.getCounterClockWise(), tower == null ? 2 : left)
-            .relative(front.getOpposite(), depth - 1);
-        return level.hasChunksAt(Math.min(a.getX(), b.getX()), Math.min(a.getZ(), b.getZ()),
-            Math.max(a.getX(), b.getX()), Math.max(a.getZ(), b.getZ()));
+        BlockPos b = a.relative(front.getCounterClockWise(), width() - 1)
+            .relative(front.getOpposite(), depth - 1).above(height - 1);
+        return BoundingBox.fromCorners(a, b);
+    }
+
+    boolean loaded(Level level, BlockPos origin, Direction front) {
+        var box = bounds(origin, front);
+        return level.hasChunksAt(box.minX(), box.minZ(), box.maxX(), box.maxZ());
     }
 
     private BlockState part(Direction front, int index) {
@@ -165,6 +174,18 @@ enum PlantStructure {
     }
 
     boolean check(Level level, BlockPos origin, Direction front, Player builder) {
+        return checkParts(level, origin, front, (pos, i) -> {
+            BlockState state = level.getBlockState(pos);
+            return builder == null ? state == part(front, i) : state.is(material(i)) && level.mayInteract(builder, pos);
+        });
+    }
+
+    @FunctionalInterface
+    interface PartCheck {
+        boolean test(BlockPos pos, int index);
+    }
+
+    boolean checkParts(Level level, BlockPos origin, Direction front, PartCheck check) {
         for (int i = start; i < end; i++) {
             if (!contains(i)) {
                 if (tower != null && symbol(i) == '.' && !level.isEmptyBlock(origin.offset(offset(front, i))))
@@ -172,11 +193,7 @@ enum PlantStructure {
                 continue;
             }
             BlockPos p = origin.offset(offset(front, i));
-            if (!level.hasChunkAt(p)) return false;
-            BlockState state = level.getBlockState(p);
-            if (builder == null) {
-                if (state != part(front, i)) return false;
-            } else if (!state.is(material(i)) || !level.mayInteract(builder, p)) return false;
+            if (!level.hasChunkAt(p) || !check.test(p, i)) return false;
         }
         return true;
     }

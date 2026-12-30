@@ -1,6 +1,7 @@
 package com.teammoeg.immersiveindustry.content.power;
 
 import com.teammoeg.immersiveindustry.IIMain;
+import com.teammoeg.immersiveindustry.content.IICreativeTab;
 import java.util.LinkedHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,7 +10,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -23,6 +26,68 @@ import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 @GameTestHolder(IIMain.MODID)
 @PrefixGameTestTemplate(false)
 public final class PlantAssemblyTests {
+    @GameTest(template="power_lab", timeoutTicks=100)
+    public static void debugItems(GameTestHelper h) {
+        var world = h.getLevel();
+        var params = new CreativeModeTab.ItemDisplayParameters(world.enabledFeatures(), true, world.registryAccess());
+        var debug = IICreativeTab.MULTI_BLOCKS_TAB.get();
+        var regular = IICreativeTab.MOD_TAB.get();
+        debug.buildContents(params);
+        regular.buildContents(params);
+        var creative = h.makeMockPlayer();
+        var survival = h.makeMockSurvivalPlayer();
+        int tick = 0;
+        for (var kind : Power.Kind.values()) {
+            var stack = new ItemStack(new PlantAssembly(kind).getBlock());
+            h.assertTrue(debug.contains(stack) && !regular.contains(stack), "wrong tab for " + kind);
+            for (var front : Direction.Plane.HORIZONTAL)
+                h.runAfterDelay(++tick, () -> placeDebug(h, creative, survival, stack, kind, front));
+        }
+        h.runAfterDelay(tick + 1, h::succeed);
+    }
+
+    private static void placeDebug(GameTestHelper h, Player creative, Player survival, ItemStack stack,
+                                   Power.Kind kind, Direction front) {
+        var world = h.getLevel();
+        var shape = PlantStructure.of(kind);
+        var trigger = h.absolutePos(new BlockPos(14, 1, 6));
+        var root = shape.tower == null ? trigger.relative(front.getClockWise()) : trigger;
+        String label = kind + " " + front;
+        world.setBlockAndUpdate(trigger.below(), Blocks.STONE.defaultBlockState());
+        var hit = new BlockHitResult(trigger.below().getCenter(), Direction.UP, trigger.below(), false);
+        var item = (PlantMultiblockItem) stack.getItem();
+        survival.setItemInHand(InteractionHand.MAIN_HAND, stack.copy());
+        h.assertTrue(!item.useOn(new UseOnContext(survival, InteractionHand.MAIN_HAND, hit)).consumesAction(),
+            "survival placement " + label);
+        creative.setYRot(front.getOpposite().toYRot());
+        creative.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        var use = new UseOnContext(creative, InteractionHand.MAIN_HAND, hit);
+        var bounds = item.placementBounds(new BlockPlaceContext(use));
+        var obstruction = root.above();
+        world.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+        h.assertTrue(!item.useOn(use).consumesAction() && world.isEmptyBlock(root)
+                && world.getBlockState(obstruction).is(Blocks.STONE), "overwrote obstruction " + label);
+        world.removeBlock(obstruction, false);
+        if (shape.tower != null) {
+            var vent = trigger.relative(front.getOpposite());
+            world.setBlockAndUpdate(vent, Blocks.STONE.defaultBlockState());
+            h.assertTrue(!item.useOn(use).consumesAction() && world.isEmptyBlock(root), "blocked vent " + label);
+            world.removeBlock(vent, false);
+        }
+        h.assertTrue(item.useOn(use).consumesAction() && world.getBlockEntity(root) instanceof Plant plant
+                && plant.kind == kind && plant.getBlockState().getValue(PlantBlock.FORMED)
+                && plant.getBlockState().getValue(FACING) == front && shape.check(world, root, front, null),
+            "incomplete placement " + label);
+        h.assertTrue(bounds.contains(root.getCenter()) && bounds.getXsize() * bounds.getYsize() * bounds.getZsize()
+            == shape.width() * shape.height * shape.depth, "wrong preview size " + label);
+        world.removeBlock(root, false);
+        for (int i = shape.start; i < shape.end; i++) if (shape.contains(i)) {
+            var pos = root.offset(PlantStructure.offset(front, i));
+            h.assertTrue(bounds.contains(pos.getCenter()), "part outside preview " + label);
+            world.removeBlock(pos, false);
+        }
+    }
+
     @GameTest(template="power_lab", timeoutTicks=100)
     public static void hammerAllLayouts(GameTestHelper h) {
         var player = h.makeMockSurvivalPlayer();

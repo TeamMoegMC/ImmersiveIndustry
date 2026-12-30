@@ -1,0 +1,8 @@
+{
+  "parent": "immersiveindustry:block/multiblocks/power/gas_combustor",
+  "transform": {
+    "origin": "corner",
+    "scale": 0.333333,
+    "translation": [0.333333, -0.322917, -0.333333]
+  }
+}

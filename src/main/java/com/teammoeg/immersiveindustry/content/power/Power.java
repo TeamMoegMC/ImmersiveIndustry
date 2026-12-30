@@ -99,6 +99,7 @@ public final class Power {
         for (Kind kind : Kind.values()) {
             String id = kind.name().toLowerCase(Locale.ROOT);
             var block = IIContent.IIBlocks.BLOCKS.register(id, () -> new PlantBlock(kind));
+            IIContent.IItems.ITEMS.register(id, () -> new PlantMultiblockItem(block.get()));
             BLOCKS.add(block);
         }
         entity = IIContent.IITileTypes.REGISTER.register("power_plant", () ->

@@ -1,0 +1,8 @@
+{
+  "parent": "immersiveindustry:block/multiblocks/power/liquid_combustor",
+  "transform": {
+    "origin": "corner",
+    "scale": 0.333333,
+    "translation": [0.333333, -0.333333, -0.333333]
+  }
+}

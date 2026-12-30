@@ -66,8 +66,7 @@ final class PlantAssembly implements MultiblockHandler.IMultiblock {
 
     @Override public boolean createStructure(Level level, BlockPos hit, Direction front, Player player) {
         if (!front.getAxis().isHorizontal()) return false;
-        BlockPos origin = layout.tower == null ? hit.relative(front.getClockWise()) : hit;
-        return form(level, origin, front, player);
+        return form(level, layout.originFromTrigger(hit, front), front, player);
     }
 
     private boolean form(Level level, BlockPos origin, Direction front, Player player) {

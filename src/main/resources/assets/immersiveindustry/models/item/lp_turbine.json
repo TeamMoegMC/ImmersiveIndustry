@@ -1,0 +1,8 @@
+{
+  "parent": "immersiveindustry:block/multiblocks/power/lp_turbine",
+  "transform": {
+    "origin": "corner",
+    "scale": 0.2,
+    "translation": [0.2, -0.2, -0.4]
+  }
+}
