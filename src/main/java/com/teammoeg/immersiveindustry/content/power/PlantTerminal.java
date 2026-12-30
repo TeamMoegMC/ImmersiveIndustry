@@ -206,7 +206,7 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
             if (source == null || !source.canExtract() || source.getEnergyStored() == 0) return;
             BlockEntity target = level.getBlockEntity(worldPosition.above());
             if (target != null) target.getCapability(ForgeCapabilities.ENERGY, Direction.DOWN).ifPresent(sink -> {
-                int accepted = sink.receiveEnergy(source.extractEnergy(1024, true), false);
+                int accepted = sink.receiveEnergy(source.extractEnergy(PlantBatch.terminalOutput(), true), false);
                 source.extractEnergy(accepted, false);
             });
         }

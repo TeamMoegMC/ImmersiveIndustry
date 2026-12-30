@@ -27,7 +27,7 @@ final class PlantRenderer implements BlockEntityRenderer<Plant> {
         if (!state.getValue(PlantBlock.FORMED)) return;
         boolean on = plant.running();
         float time = ((plant.getLevel().getGameTime() + plant.getBlockPos().asLong()) & 4095) + partial;
-        float phase = plant.rotorPhase + (on ? partial * PlantEffects.speed(plant.kind) : 0);
+        float phase = plant.rotorPhase + (on ? partial * PlantEffects.speed(plant) : 0);
         pose.pushPose();
         pose.translate(.5, 0, .5);
         pose.mulPose(Axis.YP.rotationDegrees(180 - state.getValue(HorizontalDirectionalBlock.FACING).toYRot()));

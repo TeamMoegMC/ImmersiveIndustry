@@ -7,6 +7,7 @@ import static net.minecraftforge.fluids.capability.IFluidHandler.FluidAction.SIM
 import net.minecraft.core.*;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -29,6 +30,11 @@ final class Plant extends BlockEntity {
     final Kind kind;
     final PlantBatch batch;
     final PlantBatch waterBatch;
+    private final PlantBatch dryBatch, passiveBatch, wetPassiveBatch;
+    private int batchEnergy, batchInput;
+    private boolean uncooled;
+    // Only the fan's speed is sent to observers outside the menu.
+    float fanSpeed;
     // Client-only phase, advanced by the client ticker even if the renderer is culled.
     float rotorPhase;
 
@@ -37,9 +43,33 @@ final class Plant extends BlockEntity {
     }
 
     private void setRunning(boolean active) {
+        float speed = active && kind == ELECTRIC_COOLING_TOWER ? (float) batchEnergy / batch.fixedEnergy() : 0;
+        boolean fanChanged = speed != fanSpeed;
+        fanSpeed = speed;
+        BlockState state = getBlockState();
         if (running() != active)
-            level.setBlock(worldPosition, getBlockState().setValue(PlantBlock.RUNNING, active),
+            level.setBlock(worldPosition, state.setValue(PlantBlock.RUNNING, active),
                 net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        else if (fanChanged)
+            level.sendBlockUpdated(worldPosition, state, state, net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+    }
+
+    @Override public CompoundTag getUpdateTag() {
+        CompoundTag tag = new CompoundTag();
+        if (kind == ELECTRIC_COOLING_TOWER) tag.putFloat("fanSpeed", fanSpeed);
+        return tag;
+    }
+
+    @Override public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return kind == ELECTRIC_COOLING_TOWER ? ClientboundBlockEntityDataPacket.create(this) : null;
+    }
+
+    @Override public void handleUpdateTag(CompoundTag tag) {
+        fanSpeed = tag.getFloat("fanSpeed");
+    }
+
+    @Override public void onDataPacket(net.minecraft.network.Connection net, ClientboundBlockEntityDataPacket packet) {
+        if (packet.getTag() != null) handleUpdateTag(packet.getTag());
     }
 
     @Override
@@ -49,11 +79,13 @@ final class Plant extends BlockEntity {
     private final FluidTank[] tanks = new FluidTank[4];
     private final Port main = new Port(2), secondary = new Port(3);
     private int heat, lastBurnTime;
+    // Fraction of a burn tick or mB already paid for the next melt.
+    private double meltCredit;
     private boolean melting, waterCooling;
     private boolean redstoneRequiresPower, redstoneBlocked;
     private int idleSaltTicks, bufferedSaltMb;
     private boolean repeatFreeze;
-    private final Battery battery = new Battery();
+    private final Battery battery;
     private LazyOptional<IFluidHandler> waterCap = LazyOptional.of(WaterInlet::new);
 
     Plant(BlockPos pos, BlockState state) {
@@ -61,6 +93,10 @@ final class Plant extends BlockEntity {
         kind = ((PlantBlock) state.getBlock()).kind;
         batch = PlantBatch.of(kind);
         waterBatch = batch.waterCooled();
+        dryBatch = batch.withoutCoolant();
+        passiveBatch = batch.passive();
+        wetPassiveBatch = passiveBatch == null ? null : passiveBatch.waterCooled();
+        battery = new Battery(batch.capacity());
         // All burners recover salt in their feed slot. Boilers expose a separate output.
         frozen = batch.isCombustor() ? salt : new ItemStackHandler(1) {
             public boolean isItemValid(int slot, ItemStack stack) { return false; }
@@ -68,7 +104,7 @@ final class Plant extends BlockEntity {
         };
         for (int i = 0; i < tanks.length; i++) {
             final int slot = i;
-            tanks[i] = new FluidTank(16000, stack -> slot >= 2 || accepts(slot, stack.getFluid())) {
+            tanks[i] = new FluidTank(PlantBatch.tankCapacity(), stack -> slot >= 2 || accepts(slot, stack.getFluid())) {
                 protected void onContentsChanged() { setChanged(); }
             };
         }
@@ -111,10 +147,12 @@ final class Plant extends BlockEntity {
     private boolean turbine() { return kind == LP_TURBINE || kind == HP_TURBINE; }
 
     private final class Battery extends EnergyStorage {
-        Battery() { super(64000); }
+        Battery(int capacity) { super(capacity); }
         public boolean canReceive() { return kind == ELECTRIC_COOLING_TOWER; }
         public boolean canExtract() { return turbine(); }
         public int receiveEnergy(int amount, boolean simulate) {
+            // A world restart can lower the configured capacity below the stored charge.
+            if (energy >= capacity) return 0;
             int n = super.receiveEnergy(amount, simulate);
             if (!simulate && n > 0) setChanged();
             return n;
@@ -124,7 +162,7 @@ final class Plant extends BlockEntity {
             if (!simulate && n > 0) setChanged();
             return n;
         }
-        boolean fits(int change) { return energy + change >= 0 && energy + change <= capacity; }
+        boolean fits(int change) { return change < 0 ? change >= -energy : change <= capacity - energy; }
         void change(int delta) { energy += delta; setChanged(); }
     }
 
@@ -140,7 +178,7 @@ final class Plant extends BlockEntity {
             ? secondary : main;
     }
 
-    int bufferedSaltItems() { return bufferedSaltMb / PlantBatch.SALT_MB; }
+    int bufferedSaltItems() { return bufferedSaltMb / PlantBatch.saltMb(); }
 
     private boolean stacksWithFrozen(ItemStack stack) {
         return ItemStack.isSameItemSameTags(stack, new ItemStack(FROZEN_SALT.get()));
@@ -238,13 +276,16 @@ final class Plant extends BlockEntity {
         tanks[2].fill(a, EXECUTE);
         if (recipe.returnAmount() > 0) tanks[3].fill(b, EXECUTE);
         battery.change(energy);
+        batchEnergy = energy;
+        batchInput = recipe.amount();
+        uncooled = recipe == dryBatch;
         return true;
     }
 
     private void flushFrozenSalt() {
         int count = Math.min(bufferedSaltItems(), frozenSlotsFree());
         if (count <= 0) return;
-        bufferedSaltMb -= count * PlantBatch.SALT_MB;
+        bufferedSaltMb -= count * PlantBatch.saltMb();
         frozen.setStackInSlot(0, new ItemStack(FROZEN_SALT.get(), frozen.getStackInSlot(0).getCount() + count));
     }
 
@@ -267,10 +308,10 @@ final class Plant extends BlockEntity {
 
     void tick() {
         if (!getBlockState().getValue(PlantBlock.FORMED)) return;
-        if (bufferedSaltMb >= PlantBatch.SALT_MB) flushFrozenSalt();
-        boolean batchTick = (level.getGameTime() + worldPosition.asLong()) % 10 == 0;
-        // Between batches the solid combustor advances its cooling dial one tick at a time.
-        if (!batchTick && kind == SOLID_COMBUSTOR) updateSalt(running());
+        if (bufferedSaltMb >= PlantBatch.saltMb()) flushFrozenSalt();
+        boolean batchTick = (level.getGameTime() + worldPosition.asLong()) % PlantBatch.batchTicks() == 0;
+        // Idle time is measured in game ticks, independently of the process interval.
+        if (!batchTick && batch.hasSalt()) updateSalt(running());
         if (batchTick) {
             PlantStructure layout = PlantStructure.of(kind);
             if (!layout.loaded(level, worldPosition, front())) {
@@ -292,48 +333,58 @@ final class Plant extends BlockEntity {
         }
     }
 
-    // After the first freeze only the final FREEZE_TICKS of the timer repeat.
+    private int freezeInterval() {
+        return repeatFreeze ? PlantBatch.freezeTicks() : PlantBatch.idleTicks();
+    }
+
     private void updateSalt(boolean active) {
         if (!batch.hasSalt()) return;
+        // Hot salt stores heat indefinitely, even in a stopped machine.
         FluidTank cold = tanks[batch.isCombustor() ? 0 : 3];
-        FluidTank hot = tanks[batch.isCombustor() ? 2 : 0];
-        if (active || (cold.isEmpty() && hot.isEmpty())) {
-            if (idleSaltTicks != 0) {
+        if (active || cold.isEmpty()) {
+            if (idleSaltTicks != 0 || repeatFreeze) {
                 idleSaltTicks = 0;
                 repeatFreeze = false;
                 setChanged();
             }
             return;
         }
-        if (idleSaltTicks < PlantBatch.IDLE_TICKS) {
-            idleSaltTicks += kind == SOLID_COMBUSTOR ? 1 : 10;
-            if (idleSaltTicks % 10 == 0 || idleSaltTicks == 1) setChanged();
-            if (idleSaltTicks < PlantBatch.IDLE_TICKS) return;
+        if (++idleSaltTicks < freezeInterval()) {
+            if (idleSaltTicks == 1 || idleSaltTicks % PlantBatch.batchTicks() == 0) setChanged();
+            return;
         }
-        int amount = cold.drain(PlantBatch.SALT_MB, EXECUTE).getAmount();
-        if (amount < PlantBatch.SALT_MB)
-            amount += hot.drain(PlantBatch.SALT_MB - amount, EXECUTE).getAmount();
-        bufferedSaltMb += amount;
+        bufferedSaltMb += cold.drain(PlantBatch.saltMb(), EXECUTE).getAmount();
         flushFrozenSalt();
-        repeatFreeze = !cold.isEmpty() || !hot.isEmpty();
-        idleSaltTicks = repeatFreeze ? PlantBatch.IDLE_TICKS - PlantBatch.FREEZE_TICKS : 0;
+        repeatFreeze = !cold.isEmpty();
+        idleSaltTicks = 0;
         setChanged();
     }
 
     private int coolingPercent() {
-        if (kind != SOLID_COMBUSTOR || running() || (tanks[0].isEmpty() && tanks[2].isEmpty())) return 0;
-        int duration = repeatFreeze ? PlantBatch.FREEZE_TICKS : PlantBatch.IDLE_TICKS;
-        int elapsed = idleSaltTicks - (PlantBatch.IDLE_TICKS - duration);
-        // The tick at the boundary already belongs to the next cycle.
-        return Math.max(0, Math.min(100, elapsed * 100 / (duration - 1)));
+        if (kind != SOLID_COMBUSTOR || running() || tanks[0].isEmpty()) return 0;
+        return Math.min(100, idleSaltTicks * 100 / Math.max(1, freezeInterval() - 1));
     }
 
     private boolean runBatch() {
         if (batch.isCombustor()) return fireCombustor();
-        // process() checks both inputs, outputs and FE before consuming any resource.
-        waterCooling = waterBatch != null && tanks[1].getFluid().getFluid() == waterBatch.second()
-            && process(waterBatch);
-        return waterCooling || process(batch);
+        if (dryBatch != null && tanks[1].getFluidAmount() < batch.cost()) return process(dryBatch);
+        if (waterBatch == null) return process(batch);
+
+        // Reserve output space as well as feed. A dry or passive batch must never
+        // accidentally drain water or charge for fan capacity it did not use.
+        int available = Math.min(tanks[0].getFluidAmount(), tanks[2].getSpace());
+        int stored = battery.getEnergyStored();
+        waterCooling = false;
+        if (tanks[1].getFluidAmount() >= waterBatch.cost()) {
+            PlantBatch wet = wetPassiveBatch == null ? waterBatch
+                : waterBatch.fanLoad(wetPassiveBatch, available, stored);
+            if (wet != null && process(wet)) {
+                waterCooling = true;
+                return true;
+            }
+        }
+        PlantBatch normal = passiveBatch == null ? batch : batch.fanLoad(passiveBatch, available, stored);
+        return normal != null && process(normal);
     }
 
     private boolean fireCombustor() {
@@ -348,7 +399,11 @@ final class Plant extends BlockEntity {
         if (melt && (recycle ? tanks[0].fill(molten, SIMULATE) : fillPrimary(molten, SIMULATE)) != molten.getAmount())
             return false;
 
-        int required = batch.fuelCost(melt);
+        Fluid fuelFluid = tanks[1].getFluid().getFluid();
+        double charge = batch.fuelCost(fuelFluid, melt) - (melt ? meltCredit : 0);
+        // Pay in whole units up front. Two 13.5 mB melts debit 14 and 13 mB,
+        // including when the machine is saved or heats the return between them.
+        int required = (int) Math.ceil(charge - 1e-9);
         if (kind == SOLID_COMBUSTOR) {
             if (heat < required) {
                 ItemStack stack = fuel.getStackInSlot(0);
@@ -357,21 +412,20 @@ final class Plant extends BlockEntity {
                 int count = 1 + (required - heat - 1) / ticks;
                 if (stack.getCount() < count) return false;
                 fuel.extractItem(0, count, false);
-                heat += ticks * count;
+                heat = (int) ((long) heat + (long) ticks * count - required);
                 // The minimum number of items was burned, so only the last one can have heat left.
                 lastBurnTime = ticks;
-            }
-            heat -= required;
-        } else {
-            if (tanks[1].getFluidAmount() < required || !batch.acceptsFuel(tanks[1].getFluid().getFluid()))
-                return false;
+            } else heat -= required;
+        } else if (required > 0) {
+            if (tanks[1].getFluidAmount() < required || !batch.acceptsFuel(fuelFluid)) return false;
             tanks[1].drain(required, EXECUTE);
         }
 
         if (melt) {
+            meltCredit = Math.max(0, required - charge);
             // Melting one unit from a full shared slot and immediately refilling it is a net
             // withdrawal from the backlog. This also works when all reservoir space is occupied.
-            if (recycle && bufferedSaltItems() > 0) bufferedSaltMb -= PlantBatch.SALT_MB;
+            if (recycle && bufferedSaltItems() > 0) bufferedSaltMb -= PlantBatch.saltMb();
             else salt.extractItem(0, 1, false);
             tanks[0].fill(molten, EXECUTE);
             melting = true;
@@ -400,6 +454,11 @@ final class Plant extends BlockEntity {
             case 16 -> lastBurnTime > 0 ? (int) ((long) PlantMenu.FLAME_HEIGHT * heat / lastBurnTime) : 0;
             case 17 -> waterCooling && running() ? 1 : 0;
             case 18 -> redstoneBlocked ? 1 : 0;
+            case 19 -> battery.getEnergyStored() >>> 16;
+            case 20 -> running() ? batchEnergy & 65535 : 0;
+            case 21 -> running() ? batchEnergy >>> 16 : 0;
+            case 22 -> running() ? batchInput : 0;
+            case 23 -> running() && uncooled ? 1 : 0;
             default -> 0;
         };
     }
@@ -412,9 +471,10 @@ final class Plant extends BlockEntity {
         if (batch.isCombustor()) {
             tag.put("salt", salt.serializeNBT());
             tag.putBoolean("melting", melting && running());
+            tag.putDouble("meltCredit", meltCredit);
         }
         if (batch.hasSalt()) {
-            if (kind == SOLID_COMBUSTOR) tag.putBoolean("repeatFreeze", repeatFreeze);
+            tag.putBoolean("repeatFreeze", repeatFreeze);
             if (!batch.isCombustor()) tag.put("frozen", frozen.serializeNBT());
             tag.putInt("idleSaltTicks", idleSaltTicks);
             tag.putInt("frozenRemainder", bufferedSaltMb);
@@ -423,6 +483,11 @@ final class Plant extends BlockEntity {
         tag.putInt("heat", heat);
         if (kind == SOLID_COMBUSTOR) tag.putInt("lastBurnTime", lastBurnTime);
         tag.put("energy", battery.serializeNBT());
+        if (running() && !batch.isCombustor()) {
+            tag.putInt("batchEnergy", batchEnergy);
+            tag.putInt("batchInput", batchInput);
+            tag.putBoolean("uncooled", uncooled);
+        }
     }
 
     public void load(CompoundTag tag) {
@@ -433,10 +498,11 @@ final class Plant extends BlockEntity {
         if (batch.isCombustor()) {
             salt.deserializeNBT(tag.getCompound("salt"));
             melting = tag.getBoolean("melting");
+            meltCredit = tag.getDouble("meltCredit");
         }
         if (batch.hasSalt()) {
             idleSaltTicks = tag.getInt("idleSaltTicks");
-            if (kind == SOLID_COMBUSTOR) repeatFreeze = tag.getBoolean("repeatFreeze");
+            repeatFreeze = tag.getBoolean("repeatFreeze");
             if (!batch.isCombustor()) frozen.deserializeNBT(tag.getCompound("frozen"));
             int capacity = tanks[0].getCapacity() + tanks[batch.isCombustor() ? 2 : 3].getCapacity();
             bufferedSaltMb = Math.max(0, Math.min(capacity, tag.getInt("frozenRemainder")));
@@ -445,5 +511,9 @@ final class Plant extends BlockEntity {
         heat = tag.getInt("heat");
         if (kind == SOLID_COMBUSTOR) lastBurnTime = tag.getInt("lastBurnTime");
         if (tag.contains("energy")) battery.deserializeNBT(tag.get("energy"));
+        batchEnergy = tag.getInt("batchEnergy");
+        batchInput = tag.getInt("batchInput");
+        uncooled = tag.getBoolean("uncooled");
+        if (kind == ELECTRIC_COOLING_TOWER) fanSpeed = (float) batchEnergy / batch.fixedEnergy();
     }
 }

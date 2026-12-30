@@ -207,21 +207,21 @@ public final class PlantNetworkTests {
             var fuel = fluid(h,h.absolutePos(new BlockPos(3,2,3)),NORTH);
             var water = fluid(h,h.absolutePos(new BlockPos(15,3,6)),EAST);
             var diesel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel"));
-            h.assertTrue(cold.fill(new FluidStack(diesel,10),EXECUTE)==0 && fuel.fill(new FluidStack(SALT.get(),100),SIMULATE)==0,
+            h.assertTrue(cold.fill(new FluidStack(diesel,90),EXECUTE)==0 && fuel.fill(new FluidStack(SALT.get(),100),SIMULATE)==0,
                 "salt and fuel ports crossed");
             h.assertTrue(cold.fill(new FluidStack(SALT.get(),100),SIMULATE)==100 && burner.reading(1)==0,
                 "simulated fill changed the reservoir");
             h.assertTrue(cold.fill(new FluidStack(SALT.get(),100),EXECUTE)==100 && cold.drain(100,EXECUTE).isEmpty()
-                && fuel.fill(new FluidStack(diesel,10),EXECUTE)==10 && water.fill(new FluidStack(Fluids.WATER,100),EXECUTE)==100,
+                && fuel.fill(new FluidStack(diesel,90),EXECUTE)==90 && water.fill(new FluidStack(Fluids.WATER,50),EXECUTE)==50,
                 "independent inputs failed");
         });
         h.runAfterDelay(120, () -> {
             var steam = fluid(h,h.absolutePos(new BlockPos(14,5,5)),UP);
             h.assertTrue(steam.fill(new FluidStack(Fluids.WATER,100),EXECUTE)==0
-                && steam.drain(100,SIMULATE).getAmount()==100 && steam.drain(new FluidStack(LP.get(),100),EXECUTE).getAmount()==100,
+                && steam.drain(2400,SIMULATE).getAmount()==2400 && steam.drain(new FluidStack(LP.get(),2400),EXECUTE).getAmount()==2400,
                 "steam output failed");
             h.assertTrue(burner.reading(1)==100 && burner.reading(3)==0 && burner.reading(5)==0
-                && boiler.reading(1)==0 && boiler.reading(3)==0 && boiler.reading(7)==0, "incomplete IE terminal loop");
+                && boiler.reading(1)==0 && boiler.reading(3)==0 && boiler.reading(5)==0 && boiler.reading(7)==0, "incomplete IE terminal loop");
             h.succeed();
         });
     }
@@ -292,17 +292,24 @@ public final class PlantNetworkTests {
             var water = fluid(h,boiler.getBlockPos().offset(0,1,3),EAST);
             var fuel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel"));
             h.assertTrue(salt.fill(new FluidStack(SALT.get(),300),EXECUTE)==300
-                && diesel.fill(new FluidStack(fuel,150),EXECUTE)==150
+                && diesel.fill(new FluidStack(fuel,630),EXECUTE)==630
                 && water.fill(new FluidStack(Fluids.WATER,300),EXECUTE)==300, "initial fuel, water or salt rejected");
             for (Plant turbine : new Plant[]{hp,lp}) {
                 checkPipe(h,turbine.getBlockPos().offset(-1,2,1),UP);
                 checkPipe(h,turbine.getBlockPos().offset(0,1,3),EAST);
                 var cooling = fluid(h,turbine.getBlockPos().offset(0,1,3),EAST);
-                int charge = turbine==hp ? 150 : 600;
+                int charge = turbine==hp ? 250 : 500;
                 h.assertTrue(cooling.fill(new FluidStack(COOL.get(),charge),EXECUTE)==charge,"coolant rejected");
             }
         });
-        // Fifteen heating batches finish before any of the returned salt can freeze.
+        // Keep the LV circuit loaded without using it as the only sink for a 120,960 FE burst.
+        // Account separately for the load on the other turbine outputs.
+        int[] diverted = new int[2];
+        h.onEachTick(() -> {
+            diverted[0] += power(hp).extractEnergy(Math.max(0, power(hp).getEnergyStored()-3000), false);
+            diverted[1] += power(lp).extractEnergy(Math.max(0, power(lp).getEnergyStored()-3000), false);
+        });
+        // Seven heating batches supply exactly five matched HP and LP turbine batches.
         h.runAfterDelay(300, () -> {
             int liquid = burner.reading(1);
             System.out.printf("II IE liquid return=%d mB fuel=%d mB%n", liquid, burner.reading(3));
@@ -312,25 +319,21 @@ public final class PlantNetworkTests {
             int received = cap.getCapability(ForgeCapabilities.ENERGY,UP).orElseThrow(IllegalStateException::new).getEnergyStored();
             int fan = power(tower).getEnergyStored();
             for (Plant p:machines)
-                System.out.printf("II IE %s tanks=%d,%d,%d,%d FE=%d%n",p.kind,p.reading(1),p.reading(3),p.reading(5),p.reading(7),p.reading(8));
+                System.out.printf("II IE %s tanks=%d,%d,%d,%d FE=%d%n",p.kind,p.reading(1),p.reading(3),p.reading(5),p.reading(7),power(p).getEnergyStored());
             System.out.printf("II IE LV stored=%d tower=%d%n",received,fan);
-            // By tick 420 some of the returned salt can already have frozen after fuel ran out.
-            var frozen = burner.salt.getStackInSlot(0);
-            h.assertTrue(frozen.isEmpty() || frozen.is(FROZEN_SALT.get()), "unexpected salt output");
-            int returnedSalt = burner.reading(1) + frozen.getCount() * PlantBatch.SALT_MB;
-            System.out.printf("II IE cooled salt=%d mB + %d items, buffer=%d mB%n",
-                burner.reading(1), frozen.getCount(), burner.reading(13));
-            h.assertTrue(returnedSalt==300 && burner.reading(13)==0,
-                "salt return: liquid=" + burner.reading(1) + " frozen=" + frozen.getCount() + " buffer=" + burner.reading(13));
+            h.assertTrue(burner.reading(1)==300 && burner.reading(13)==0 && burner.salt.getStackInSlot(0).isEmpty(),
+                "salt did not return before its idle timeout");
             h.assertTrue(boiler.reading(3)==300,"condensate did not return");
             h.assertTrue(hp.reading(3)+lp.reading(3)==750,"coolant did not return");
             for (Plant p : machines) {
                 h.assertTrue(p.reading(5)==0 && p.reading(7)==0,"output blocked: "+p.kind);
                 if (p!=burner) h.assertTrue(p.reading(1)==0,"unprocessed feed: "+p.kind);
             }
-            int high = 10*hp.batch.energy(), low = 10*lp.batch.energy();
-            h.assertTrue(received>high*.9 && received<=high,"LV capacitor energy "+received);
-            h.assertTrue(fan+2400>low*.9 && fan+2400<=low,"LV cooling tower energy "+fan);
+            int high = 5*hp.batch.energy()-diverted[0]-power(hp).getEnergyStored();
+            int low = 5*lp.batch.energy()-diverted[1]-power(lp).getEnergyStored();
+            h.assertTrue(received>0 && received>high*.9 && received<=high,"LV capacitor energy "+received);
+            // A fan can run passively. Even at full speed 750 mB cannot cost more than 600 FE.
+            h.assertTrue(fan>0 && fan+600>low*.9 && fan<=low,"LV cooling tower energy "+fan);
             h.succeed();
         });
     }

@@ -6,6 +6,7 @@ import blusunrize.immersiveengineering.client.gui.info.EnergyInfoArea;
 import com.teammoeg.immersiveindustry.IIMain;
 import com.teammoeg.immersiveindustry.util.AccessableFluidInfoArea;
 import com.teammoeg.immersiveindustry.util.IIContainerScreen;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -62,16 +63,17 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
 
     private final Layout layout;
     private final FluidTank[] tanks = new FluidTank[4];
-    private final MutableEnergyStorage battery = new MutableEnergyStorage(64000);
+    private final MutableEnergyStorage battery;
 
     PlantScreen(PlantMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title, new ResourceLocation(IIMain.MODID,
             "textures/gui/power/" + menu.plant.kind.name().toLowerCase(Locale.ROOT) + ".png"));
         layout = Layout.of(menu.plant.kind);
+        battery = new MutableEnergyStorage(menu.plant.batch.capacity());
         imageWidth = 176;
         imageHeight = 177;
         for (int i = 0; i < tanks.length; i++)
-            if (layout.tankX[i] >= 0) tanks[i] = new FluidTank(16000);
+            if (layout.tankX[i] >= 0) tanks[i] = new FluidTank(PlantBatch.tankCapacity());
     }
 
     @Override
@@ -98,11 +100,22 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
                         };
                         if (expected != null) tooltip.add(new FluidStack(expected, 1).getDisplayName());
                     }
+                    if (fuelGauge && !tanks[index].isEmpty()) {
+                        var fluid = tanks[index].getFluid().getFluid();
+                        tooltip.add(Component.translatable("plant.ii.fuel_costs",
+                            number(menu.plant.batch.fuelCost(fluid, false)),
+                            number(menu.plant.batch.fuelCost(fluid, true))).withStyle(ChatFormatting.GRAY));
+                    }
+                    if (index == 1 && menu.plant.kind == Power.Kind.LP_TURBINE)
+                        tooltip.add(Component.translatable("plant.ii.coolant_optional",
+                            menu.plant.batch.cost()).withStyle(ChatFormatting.GRAY));
                     if (index == 1 && tower())
                         tooltip.add(Component.translatable("plant.ii.water_boost", menu.plant.waterBatch.cost(),
                             menu.plant.waterBatch.yieldAmount()).withStyle(ChatFormatting.GRAY));
-                    if (menu.plant.batch.hasSalt() && (index == 0 || index == (menu.saltSlot != null ? 2 : 3))) {
-                        saltTooltip(tooltip::add);
+                    if (menu.plant.batch.hasSalt()) {
+                        if (index == (menu.combustor ? 0 : 3)) saltTooltip(tooltip::add);
+                        if (index == (menu.combustor ? 2 : 0))
+                            tooltip.add(Component.translatable("plant.ii.hot_stable").withStyle(ChatFormatting.GRAY));
                     }
                 }
             });
@@ -189,23 +202,25 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
         return menu.saltSlot != null && running() && menu.readings.get(12) == 1;
     }
 
-    private Component freezeHint() {
-        return Component.translatable("plant.ii.freeze_hint", PlantBatch.IDLE_TICKS / 20,
-            PlantBatch.FREEZE_TICKS / 20, PlantBatch.SALT_MB).withStyle(ChatFormatting.GRAY);
+    static String number(double amount) {
+        if (amount == (int)amount) return Integer.toString((int)amount);
+        return BigDecimal.valueOf(amount).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private void saltTooltip(Consumer<Component> add) {
         int amount = menu.readings.get(13) & 0xffff;
-        add.accept(freezeHint());
-        add.accept(Component.translatable("plant.ii.frozen_progress", amount, amount / PlantBatch.SALT_MB,
-            amount % PlantBatch.SALT_MB).withStyle(ChatFormatting.GRAY));
+        int unit = PlantBatch.saltMb();
+        add.accept(Component.translatable("plant.ii.freeze_hint", number(PlantBatch.idleTicks() / 20.0),
+            number(PlantBatch.freezeTicks() / 20.0), unit).withStyle(ChatFormatting.GRAY));
+        add.accept(Component.translatable("plant.ii.frozen_progress", amount, amount / unit,
+            amount % unit).withStyle(ChatFormatting.GRAY));
         if (menu.readings.get(14) != 0)
             add.accept(Component.translatable(menu.combustor ? "plant.ii.shared_salt_blocked" : "plant.ii.salt_blocked")
                 .withStyle(ChatFormatting.GOLD));
     }
 
     private int heat() {
-        return (menu.readings.get(9) & 65535) | (menu.readings.get(10) << 16);
+        return menu.combined(9, 10);
     }
 
     @Override
@@ -214,12 +229,12 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
         for (int i = 0; i < tanks.length; i++) {
             if (tanks[i] == null) continue;
             var fluid = BuiltInRegistries.FLUID.byId(menu.readings.get(2 * i) & 65535);
-            int amount = menu.readings.get(2 * i + 1);
+            int amount = menu.readings.get(2 * i + 1) & 0xffff;
             if (tanks[i].getFluidAmount() != amount || tanks[i].getFluid().getFluid() != fluid)
                 tanks[i].setFluid(amount <= 0 || fluid == null || fluid == Fluids.EMPTY
                     ? FluidStack.EMPTY : new FluidStack(fluid, amount));
         }
-        if (layout.energyX >= 0) battery.setStoredEnergy(menu.readings.get(8) & 65535);
+        if (layout.energyX >= 0) battery.setStoredEnergy(menu.combined(8, 19));
         if (menu.saltSlot != null && !menu.saltSlot.hasItem())
             g.blit(background, leftPos + menu.saltSlot.x, topPos + menu.saltSlot.y, 196, 0, 16, 16);
         boolean active = running();
@@ -239,7 +254,7 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
             int v = !active ? idleV : spraying() ? secondV : activeV;
             int x0 = leftPos + layout.trackX, y0 = topPos + TRACK_Y;
             g.blit(background, x0, y0, frame * FRAME_WIDTH, v, FRAME_WIDTH, FRAME_HEIGHT);
-            if (active && layout == Layout.TURBINE)
+            if (active && layout == Layout.TURBINE && menu.readings.get(23) == 0)
                 g.blit(background, x0, y0, frame * FRAME_WIDTH, secondV, FRAME_WIDTH, FRAME_HEIGHT);
         }
         if (active) g.blit(background, leftPos + 149, topPos + 7, 176, 0, 19, 9);
@@ -265,6 +280,8 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
                 Component.translatable("item.immersiveengineering.dust_saltpeter")));
             gray.accept(Component.translatable("plant.ii.salt_yield", batch.amount(),
                 new FluidStack(batch.input(), 1).getDisplayName()));
+            gray.accept(Component.translatable("plant.ii.melt_ratio",
+                number(100 * batch.fuelCost(null, true) / batch.fuelCost(null, false))));
             gray.accept(Component.translatable("plant.ii.salt_priority"));
         }
         if (salt != null && isMouseIn(x, y, salt.x, salt.y, 16, 16)) {
@@ -289,16 +306,28 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
             else if (salt != null && running())
                 add.accept(Component.translatable(melting ? "plant.ii.melting" : "plant.ii.heating"));
             else add.accept(Component.translatable(running() ? "plant.ii.run" : "plant.ii.idle"));
-            if (salt == null || running())
-                gray.accept(Component.translatable("plant.ii.batch", melting ? batch.amount() : batch.yieldAmount(),
-                    new FluidStack(melting ? batch.input() : batch.product(), 1).getDisplayName()));
+            int energy = menu.combined(20, 21);
+            if (running() && menu.plant.kind == Power.Kind.LP_TURBINE) {
+                boolean dry = menu.readings.get(23) != 0;
+                if (dry) batch = batch.withoutCoolant();
+                gray.accept(Component.translatable(dry ? "plant.ii.dry" : "plant.ii.cooled"));
+            }
+            if (layout == Layout.FAN)
+                gray.accept(Component.translatable(running() && energy == 0 ? "plant.ii.passive" : "plant.ii.auto_fan"));
+            if (running() || (salt == null && layout != Layout.FAN)) {
+                int output = running() && tower() ? menu.readings.get(22) & 0xffff
+                    : melting ? batch.amount() : batch.yieldAmount();
+                gray.accept(Component.translatable("plant.ii.batch", output,
+                    new FluidStack(melting ? batch.input() : batch.product(), 1).getDisplayName(), PlantBatch.batchTicks()));
+            }
             if (menu.combustor && isMouseIn(x, y, layout.trackX, TRACK_Y, FRAME_WIDTH, 30))
                 gray.accept(Component.translatable("plant.ii.coil_flow"));
             if (menu.solid) {
                 boolean needsMelt = running() ? melting : salt.hasItem() && menu.readings.get(1) < batch.amount();
                 gray.accept(Component.translatable("plant.ii.heat_cost", batch.fuelCost(needsMelt), heat()));
             }
-            if (layout.energyX >= 0) gray.accept(Component.literal((batch.energy() > 0 ? "+" : "") + batch.energy() + " FE / 10 t"));
+            if (layout.energyX >= 0 && running())
+                gray.accept(Component.literal((energy > 0 ? "+" : "") + energy + " FE / " + PlantBatch.batchTicks() + " t"));
         }
     }
 }

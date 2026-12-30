@@ -52,10 +52,12 @@ public final class PlantRedstoneTests {
         var b = p.batch;
         fill(h, p, b.input(), b.amount());
         if (b.second()!=null) fill(h, p, b.second(), b.cost());
-        if (p.kind==SOLID_COMBUSTOR && p.reading(9)==0) p.fuel.insertItem(0, new ItemStack(Items.STICK), false);
-        if (p.kind==LIQUID_COMBUSTOR || p.kind==GAS_COMBUSTOR)
-            fill(h, p, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering",
-                p.kind==LIQUID_COMBUSTOR ? "biodiesel" : "acetaldehyde")), b.cost());
+        if (p.kind==SOLID_COMBUSTOR) p.fuel.insertItem(0, new ItemStack(Items.COAL), false);
+        if (p.kind==LIQUID_COMBUSTOR || p.kind==GAS_COMBUSTOR) {
+            var fuel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering",
+                p.kind==LIQUID_COMBUSTOR ? "biodiesel" : "acetaldehyde"));
+            fill(h, p, fuel, (int)b.fuelCost(fuel, false));
+        }
         if (p.kind==ELECTRIC_COOLING_TOWER) power(p).receiveEnergy(-b.energy(), false);
     }
 
@@ -79,10 +81,14 @@ public final class PlantRedstoneTests {
         h.runAfterDelay(40, () -> {
             for (Plant p : plants) {
                 var b = p.batch;
-                h.assertTrue(!p.running() && p.reading(1)==b.amount() && p.reading(3)==b.cost()
+                h.assertTrue(!p.running() && p.reading(1)==b.amount() && p.reading(3)==(p.kind==LIQUID_COMBUSTOR ? 90 : p.kind==GAS_COMBUSTOR ? 135 : b.cost())
                     && p.reading(5)==b.yieldAmount() && p.reading(7)==b.returnAmount(), "powered input loss "+p.kind);
-                h.assertTrue(p.reading(8)==Math.abs(b.energy()), "powered energy change "+p.kind);
-                if (p.kind==SOLID_COMBUSTOR) h.assertTrue(p.reading(9)==50, "powered fuel loss");
+                int stored = power(p).getEnergyStored();
+                h.assertTrue(stored==Math.abs(b.energy()) && stored==((p.reading(8)&65535) | (p.reading(19)<<16)),
+                    "powered energy change or truncated menu energy "+p.kind);
+                if (p.kind==HP_TURBINE || p.kind==LP_TURBINE)
+                    h.assertTrue(power(p).extractEnergy(stored,false)==stored, "stored FE inaccessible while stopped");
+                if (p.kind==SOLID_COMBUSTOR) h.assertTrue(p.reading(9)==700 && p.fuel.getStackInSlot(0).getCount()==1, "powered fuel loss");
                 h.getLevel().removeBlock(contact(h,p).north(), false);
             }
         });
@@ -117,23 +123,23 @@ public final class PlantRedstoneTests {
             var dust = level.getBlockState(wire);
             h.assertTrue(dust.is(Blocks.REDSTONE_WIRE) && dust.getValue(RedStoneWireBlock.POWER)>0
                 && dust.getValue(RedStoneWireBlock.SOUTH)==RedstoneSide.SIDE, "unconnected dust");
-            h.assertTrue(boiler.reading(1)==100 && boiler.reading(5)==0, "dust did not stop boiler");
+            h.assertTrue(boiler.reading(1)==boiler.batch.amount() && boiler.reading(5)==0, "dust did not stop boiler");
             toggle.run();
             var inverted = boiler.saveWithoutMetadata();
             toggle.run();
             boiler.load(inverted);
         });
         h.runAfterDelay(40, () -> {
-            h.assertTrue(boiler.reading(5)==100, "inversion lost after reload");
+            h.assertTrue(boiler.reading(5)==boiler.batch.yieldAmount(), "inversion lost after reload");
             level.removeBlock(source, false);
             feed(h,boiler);
         });
         h.runAfterDelay(60, () -> {
-            h.assertTrue(boiler.reading(1)==100 && boiler.reading(5)==100, "inverted boiler ran without power");
+            h.assertTrue(boiler.reading(1)==boiler.batch.amount() && boiler.reading(5)==boiler.batch.yieldAmount(), "inverted boiler ran without power");
             toggle.run();
         });
         h.runAfterDelay(80, () -> {
-            h.assertTrue(boiler.reading(5)==200, "normal polarity not restored");
+            h.assertTrue(boiler.reading(5)==2*boiler.batch.yieldAmount(), "normal polarity not restored");
             h.succeed();
         });
     }

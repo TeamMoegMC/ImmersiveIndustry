@@ -81,42 +81,48 @@ public final class PowerGameTests {
         Plant hp = cascade ? machine(h, HP_TURBINE, 14) : null;
         Plant lp = machine(h, LP_TURBINE, 19);
         Plant tower = machine(h, cascade ? ELECTRIC_COOLING_TOWER : COOLING_TOWER, 25);
-        burner.itemPorts()
-            .insertItem(0, new ItemStack(Items.COAL), false);
+        // 21 heating batches consume 18,900 burn ticks, leaving 300 ticks from 12 coal.
+        burner.itemPorts().insertItem(0, new ItemStack(Items.COAL, 12), false);
         fill(h, burner, SALT.get(), 300);
         fill(h, boiler, Fluids.WATER, 300);
-        fill(h, lp, COOL.get(), 300);
+        fill(h, lp, COOL.get(), 600);
         if (cascade) {
             fill(h, hp, COOL.get(), 150);
-            power(tower).receiveEnergy(4800, false);
+            power(tower).receiveEnergy(1440, false);
         }
-        int steam = cascade ? 2000 : 3000;
-        int[] totals = new int[5];
+        int batches = cascade ? 15 : 30;
+        int[] totals = new int[7];
         h.onEachTick(() -> {
-            totals[0] += pump(burner, Direction.NORTH, boiler, 3000 - totals[0]);
-            totals[1] += pump(boiler, Direction.EAST, burner, 2700 - totals[1]);
-            pump(boiler, Direction.NORTH, cascade ? hp : lp, 300);
+            totals[0] += pump(burner, Direction.NORTH, boiler, 2100 - totals[0]);
+            totals[1] += pump(boiler, Direction.EAST, burner, 1800 - totals[1]);
+            pump(boiler, Direction.NORTH, cascade ? hp : lp, 2400);
             if (cascade) {
-                pump(hp, Direction.NORTH, lp, 300);
-                pump(hp, Direction.EAST, tower, 300);
-            }
-            totals[2] += pump(lp, Direction.NORTH, boiler, steam - totals[2]);
-            pump(lp, Direction.EAST, tower, 300);
-            if (cascade) totals[3] += pump(tower, Direction.NORTH, hp, 150 - port(hp, Direction.NORTH).getFluidInTank(1).getAmount());
-            totals[4] += pump(tower, Direction.NORTH, lp, 300 - port(lp, Direction.NORTH).getFluidInTank(1).getAmount());
-            if (totals[2] != steam || totals[3]+totals[4] != 3000) return;
-            int low = power(lp).getEnergyStored(), high = cascade ? power(hp).getEnergyStored() : 0;
-            int cooling = cascade ? 4800-power(tower).getEnergyStored() : 0;
+                pump(hp, Direction.NORTH, lp, 1680);
+                // Collect each pair together so that fan load is independent of the machines' tick phases.
+                if (hp.reading(7)>=50 && lp.reading(7)>=100) {
+                    pump(hp, Direction.EAST, tower, 50);
+                    pump(lp, Direction.EAST, tower, 100);
+                }
+                totals[5] += power(hp).extractEnergy(Integer.MAX_VALUE, false);
+                totals[3] += pump(tower, Direction.NORTH, hp, 150 - hp.reading(3));
+            } else pump(lp, Direction.EAST, tower, 100);
+            totals[2] += pump(lp, Direction.NORTH, boiler, 35);
+            totals[4] += pump(tower, Direction.NORTH, lp, 600 - lp.reading(3));
+            totals[6] += power(lp).extractEnergy(Integer.MAX_VALUE, false);
+            if (totals[2] != batches*35 || totals[3]+totals[4] != batches*(cascade ? 150 : 100)) return;
+            int low = totals[6], high = totals[5];
+            int cooling = cascade ? 1440-power(tower).getEnergyStored() : 0;
             double base = IIConfig.SERVER.steamTurbineGenerator.get();
-            h.assertTrue(low == steam/100 * (int)(100*base), "LP power " + low);
-            h.assertTrue(high == (cascade ? 20*(int)(75*base) : 0), "HP power " + high);
-            h.assertTrue(cooling == (cascade ? 4800 : 0), "fan cost " + cooling);
-            h.assertTrue(totals[0]==3000 && totals[1]==2700 && port(boiler,Direction.EAST).getFluidInTank(2).getAmount()==300, "salt loss");
-            h.assertTrue(port(boiler,Direction.NORTH).getFluidInTank(1).getAmount()==300, "water loss");
-            h.assertTrue(port(lp,Direction.NORTH).getFluidInTank(1).getAmount()==300, "LP coolant loss");
-            if (cascade) h.assertTrue(port(hp,Direction.NORTH).getFluidInTank(1).getAmount()==150, "HP coolant loss");
-            System.out.printf("II circuit cascade=%s ticks=%d salt=3000 steam=%d coolant=3000 LP=%d HP=%d fan=%d net=%d%n",
-                cascade,h.getTick(),steam,low,high,cooling,low+high-cooling);
+            h.assertTrue(low == batches*(int)(1680*base*3), "LP power " + low);
+            h.assertTrue(high == (cascade ? batches*(int)(840*base*9) : 0), "HP power " + high);
+            h.assertTrue(cooling == (cascade ? batches*96 : 0), "fan cost " + cooling);
+            h.assertTrue(burner.fuel.getStackInSlot(0).isEmpty() && burner.reading(9)==300, "coal imbalance");
+            h.assertTrue(totals[0]==2100 && totals[1]==1800 && boiler.reading(7)==300, "salt loss");
+            h.assertTrue(boiler.reading(3)==300 && boiler.reading(5)==0 && lp.reading(1)==0, "water or steam loss");
+            h.assertTrue(lp.reading(3)==600, "LP coolant loss");
+            if (cascade) h.assertTrue(hp.reading(3)==150 && hp.reading(1)==0 && hp.reading(5)==0, "HP imbalance");
+            System.out.printf("II circuit cascade=%s ticks=%d salt=2100 condensed=%d coolant=%d LP=%d HP=%d fan=%d net=%d%n",
+                cascade,h.getTick(),totals[2],totals[3]+totals[4],low,high,cooling,low+high-cooling);
             h.succeed();
         });
     }
@@ -145,28 +151,28 @@ public final class PowerGameTests {
                     && !p.running(), "processed without fuel "+p.kind);
                 fill(h, p, SALT.get(), 100);
             }
-            // Two heating charges: one heats the return, one cannot melt the solid salt.
-            burners[0].itemPorts()
-                .insertItem(0, new ItemStack(Items.STICK), false);
-            fill(h, burners[1], diesel, 20);
-            fill(h, burners[2], gas, 30);
+            // Enough for a heating batch, with less than a melting charge left over.
+            burners[0].fuel.insertItem(0, new ItemStack(Items.STICK, 9), false);
+            fill(h, burners[1], diesel, 98);
+            fill(h, burners[2], gas, 148);
         });
         h.runAfterDelay(45, () -> {
             for (Plant p : burners) {
                 h.assertTrue(!p.running() && p.reading(5)==100 && p.reading(1)==0
-                    && p.salt.getStackInSlot(0).getCount()==1 && p.reading(3)==p.batch.cost(),
+                    && p.salt.getStackInSlot(0).getCount()==1,
                     "insufficient melting fuel consumed or return not heated first "+p.kind);
             }
-            h.assertTrue(burners[0].reading(9)==50 && burners[0].reading(16)==6, "expected half a stick of heat");
+            h.assertTrue(burners[0].reading(9)==0 && burners[0].reading(16)==0
+                && burners[1].reading(3)==8 && burners[2].reading(3)==13, "unexpected residual fuel");
             burners[0].fuel.insertItem(0, new ItemStack(Items.COAL), false);
-            h.assertTrue(burners[0].reading(16)==6, "queued coal changed the current flame");
-            fill(h, burners[1], diesel, 20);
-            fill(h, burners[2], gas, 30);
+            h.assertTrue(burners[0].reading(16)==0, "queued coal changed the current flame");
+            fill(h, burners[1], diesel, 91);
+            fill(h, burners[2], gas, 136);
         });
         // Each controller has its own ten-tick phase. Observe the intermediate batch on actual server ticks.
         var melted = EnumSet.noneOf(Kind.class);
         h.onEachTick(() -> {
-            for (Plant p : burners) if (p.reading(12)==1) {
+            for (Plant p : burners) if (h.getTick()<90 && p.reading(12)==1) {
                 var input = port(p, Direction.NORTH).getFluidInTank(0);
                 h.assertTrue(p.running() && p.salt.getStackInSlot(0).isEmpty() && input.getFluid()==SALT.get()
                     && input.getAmount()==100 && p.reading(5)==100, "wrong melting order or amount "+p.kind);
@@ -179,14 +185,31 @@ public final class PowerGameTests {
                 h.assertTrue(melted.contains(p.kind) && !p.running() && p.reading(1)==0 && p.reading(3)==0
                     && hot.getFluid()==HOT.get() && hot.getAmount()==200, "salt or fuel imbalance "+p.kind);
             }
-            int supplied = Plant.burn(new ItemStack(Items.STICK)) + Plant.burn(new ItemStack(Items.COAL));
-            h.assertTrue(burners[0].reading(9)==supplied-200, "solid fuel cost mismatch");
-            h.assertTrue(burners[0].reading(16)==11, "wrong coal flame after stopping");
+            h.assertTrue(burners[0].reading(9)==610, "solid fuel cost mismatch");
+            h.assertTrue(burners[0].reading(16)==4, "wrong coal flame after stopping");
             var restored = new Plant(burners[0].getBlockPos(), burners[0].getBlockState());
             restored.load(burners[0].saveWithoutMetadata());
-            h.assertTrue(restored.reading(16)==11, "lost fuel gauge on reload");
+            h.assertTrue(restored.reading(16)==4, "lost fuel gauge on reload");
+            // Two 13.5 mB charges must total exactly 27 mB, even across a save/load.
+            var gasBurner = burners[2];
+            var saved = gasBurner.saveWithoutMetadata();
+            gasBurner.load(new Plant(gasBurner.getBlockPos(), gasBurner.getBlockState()).saveWithoutMetadata());
+            gasBurner.load(saved);
+            gasBurner.salt.insertItem(0, new ItemStack(salt), false);
+            fill(h, gasBurner, gas, 13);
+        });
+        h.runAfterDelay(110, () -> {
+            h.assertTrue(burners[2].reading(1)==100 && burners[2].reading(3)==0 && burners[2].reading(5)==200
+                && burners[2].salt.getStackInSlot(0).isEmpty(), "fractional gas credit lost on reload");
             h.succeed();
         });
+    }
+
+    // Fast-forward through the uneventful part of the two-minute idle period via the saved timer.
+    private static void nearFreeze(Plant p) {
+        var saved = p.saveWithoutMetadata();
+        saved.putInt("idleSaltTicks", PlantBatch.idleTicks()-100);
+        p.load(saved);
     }
 
     @GameTest(template="power_lab", timeoutTicks=400)
@@ -203,42 +226,47 @@ public final class PowerGameTests {
             h.assertTrue(menu.slots.size()==36+inputs, "unexpected machine slot "+p.kind);
             h.assertTrue(items.getSlots()==out+1 && items.insertItem(out, new ItemStack(FROZEN_SALT.get()), true).isEmpty()==shared,
                 "invalid frozen salt slot "+p.kind);
-            fill(h, p, p.batch.input(), p.kind==SOLID_COMBUSTOR ? 200 : p.kind==HP_BOILER ? 250 : p.kind==LP_BOILER ? 150 : 100);
+            fill(h, p, p.batch.input(), p.kind==SOLID_COMBUSTOR ? 200 : p.kind==HP_BOILER ? 240 : p.kind==LP_BOILER ? 150 : 100);
         }
         Plant liquid = plants[1], lp = plants[3], hp = plants[4];
-        fill(h, hp, Fluids.WATER, 100); // Leaves 150 mB return and 100 mB hot salt in separate tanks.
-        int idle = PlantBatch.IDLE_TICKS, step = PlantBatch.FREEZE_TICKS;
+        fill(h, lp, Fluids.WATER, 50);
+        fill(h, hp, Fluids.WATER, 35);
+        h.assertTrue(PlantBatch.idleTicks()==2400 && PlantBatch.freezeTicks()==100, "unexpected default freeze timers");
+        h.runAfterDelay(25, () -> {
+            for (Plant p : plants) nearFreeze(p);
+        });
+        int idle = 125, step = PlantBatch.freezeTicks();
         Plant solid = plants[0];
         h.runAfterDelay(idle-20, () -> {
-            h.assertTrue(solid.reading(15)>=85 && solid.reading(15)<=95, "wrong initial cooling progress");
+            h.assertTrue(solid.reading(15)>=98 && solid.reading(15)<100, "wrong initial cooling progress");
             for (Plant p : plants)
                 h.assertTrue((p == solid ? p.salt : p.frozen).getStackInSlot(0).isEmpty() && p.reading(13)==0,
                     "froze too early "+p.kind);
         });
         h.runAfterDelay(idle+25, () -> {
-            h.assertTrue(solid.reading(15)>=50 && solid.reading(15)<=75, "wrong repeat cooling progress");
+            h.assertTrue(solid.reading(15)>=20 && solid.reading(15)<=30, "wrong repeat cooling progress");
             for (Plant p : plants) {
                 var stack = (p == solid ? p.salt : p.frozen).getStackInSlot(0);
                 h.assertTrue(stack.is(FROZEN_SALT.get()) && stack.getCount()==1 && p.reading(13)==0,
                     "first freeze amount "+p.kind);
             }
-            h.assertTrue(hp.reading(7)==50 && hp.reading(1)==100, "hot salt froze before return");
+            h.assertTrue(hp.reading(7)==40 && hp.reading(1)==100, "first freeze consumed hot salt");
             var items = liquid.itemPorts();
             var recovered = items.extractItem(0, 1, false);
             h.assertTrue(recovered.is(FROZEN_SALT.get()) && items.insertItem(0, recovered, false).isEmpty(),
                 "cannot recycle frozen salt");
-            fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")), 30);
+            fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")), 99);
         });
         h.runAfterDelay(idle+step+25, () -> {
             h.assertTrue(solid.salt.getStackInSlot(0).getCount()==2 && solid.reading(15)==0, "shared salt stacking");
-            h.assertTrue(lp.reading(1)==0 && lp.reading(13)==50 && lp.frozen.getStackInSlot(0).getCount()==1,
-                "lost partial salt on freeze");
+            h.assertTrue(lp.reading(1)==50 && lp.reading(7)==0 && lp.reading(13)==0 && lp.frozen.getStackInSlot(0).getCount()==1,
+                "LP hot salt froze");
             h.assertTrue(liquid.reading(5)==100 && liquid.reading(3)==0 && liquid.salt.getStackInSlot(0).isEmpty(),
                 "failed to remelt and heat recovered salt");
         });
-        h.runAfterDelay(idle+3*step+25, () -> {
-            h.assertTrue(hp.reading(1)==0 && hp.reading(7)==0 && hp.reading(13)==50 && hp.reading(5)==100
-                && hp.frozen.getStackInSlot(0).getCount()==2, "boiler salt or steam imbalance");
+        h.runAfterDelay(idle+2*step+25, () -> {
+            h.assertTrue(hp.reading(1)==100 && hp.reading(7)==0 && hp.reading(13)==40 && hp.reading(5)==840
+                && hp.frozen.getStackInSlot(0).getCount()==1, "boiler salt or steam imbalance");
             h.assertTrue(liquid.reading(5)==100 && liquid.frozen.getStackInSlot(0).isEmpty(),
                 "restart did not reset idle timer");
             var out = h.getLevel().getBlockEntity(lp.getBlockPos().west(2))
@@ -250,7 +278,7 @@ public final class PowerGameTests {
             var recovery = hp.getBlockPos().west(2);
             var hit = new BlockHitResult(recovery.getCenter(), Direction.NORTH, recovery, false);
             h.getLevel().getBlockState(recovery).use(h.getLevel(), player, InteractionHand.MAIN_HAND, hit);
-            h.assertTrue(player.getMainHandItem().is(FROZEN_SALT.get()) && player.getMainHandItem().getCount()==2
+            h.assertTrue(player.getMainHandItem().is(FROZEN_SALT.get()) && player.getMainHandItem().getCount()==1
                 && hp.frozen.getStackInSlot(0).isEmpty(), "sneaking did not extract boiler salt");
             h.succeed();
         });
@@ -264,73 +292,83 @@ public final class PowerGameTests {
         Plant[] fullSlots = {full, liquid, gas};
         occupied.salt.setStackInSlot(0, new ItemStack(dust));
         for (Plant p : fullSlots) p.salt.setStackInSlot(0, new ItemStack(FROZEN_SALT.get(), 64));
-        for (Plant p : new Plant[]{occupied, full, liquid, gas}) fill(h, p, SALT.get(), PlantBatch.SALT_MB);
-        h.runAfterDelay(PlantBatch.IDLE_TICKS + 5, () -> {
+        for (Plant p : new Plant[]{occupied, full, liquid, gas}) {
+            fill(h, p, SALT.get(), PlantBatch.saltMb());
+            nearFreeze(p);
+        }
+        h.runAfterDelay(110, () -> {
             for (Plant p : new Plant[]{occupied, full, liquid, gas}) {
                 h.assertTrue(p.reading(1)==0 && p.reading(13)==100 && p.reading(15)==0, "blocked salt did not freeze");
                 h.assertTrue(port(p, Direction.NORTH).fill(new FluidStack(SALT.get(), 100), EXECUTE)==0, "accepted excess salt");
             }
             h.assertTrue(occupied.salt.extractItem(0, 1, false).is(dust), "overwrote input salt");
             full.fuel.insertItem(0, new ItemStack(Items.STICK), false);
-            fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")), 20);
-            fill(h, gas, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","acetaldehyde")), 30);
+            fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")), 9);
+            fill(h, gas, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","acetaldehyde")), 14);
         });
-        h.runAfterDelay(PlantBatch.IDLE_TICKS + 25, () -> {
+        h.runAfterDelay(130, () -> {
             var stack = occupied.salt.getStackInSlot(0);
             h.assertTrue(stack.is(FROZEN_SALT.get()) && stack.getCount()==1 && occupied.reading(13)==0, "shared refill failed");
             for (Plant p : fullSlots)
-                h.assertTrue(p.reading(1)==100 && p.reading(3)==0 && p.reading(5)==0 && p.reading(9)==0
+                h.assertTrue(p.reading(1)==100 && p.reading(3)==0 && p.reading(5)==0 && p.reading(9)==(p==full ? 10 : 0)
                     && p.reading(13)==0 && p.salt.getStackInSlot(0).getCount()==64,
                     "shared slot deadlock or double consumption "+p.kind);
-            h.assertTrue(full.reading(16)==0, "spent fuel still lights the gauge");
+            h.assertTrue(full.reading(16)==1, "unexpected residual heat gauge");
             h.succeed();
         });
     }
 
-    @GameTest(template="power_lab", timeoutTicks=400)
+    @GameTest(template="power_lab", timeoutTicks=500)
     public static void frozenSaltBackpressure(GameTestHelper h) {
-        Plant burner = machine(h, LIQUID_COMBUSTOR, 4), boiler = machine(h, LP_BOILER, 9);
+        Plant burner = machine(h, LIQUID_COMBUSTOR, 4), boiler = machine(h, HP_BOILER, 9);
         Plant heating = machine(h, LIQUID_COMBUSTOR, 14);
         Plant[] blocked = {burner, boiler};
         var diesel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering", "biodiesel"));
         for (Plant p : new Plant[]{burner, boiler, heating}) {
             p.frozen.setStackInSlot(0, new ItemStack(FROZEN_SALT.get(), 64));
-            fill(h, p, p.batch.input(), p == heating ? 200 : 250);
+            fill(h, p, p.batch.input(), p == heating ? 200 : 280);
         }
+        fill(h, boiler, Fluids.WATER, 70);
+        h.runAfterDelay(35, () -> {
+            h.assertTrue(boiler.reading(7)==280 && port(boiler, Direction.NORTH).drain(1680,EXECUTE).getAmount()==1680,
+                "did not prepare boiler return");
+            for (Plant p : new Plant[]{burner, boiler, heating}) nearFreeze(p);
+        });
         // After one freeze, the remaining 100 mB may still be heated in place.
-        h.runAfterDelay(215, () -> fill(h, heating, diesel, 10));
-        h.runAfterDelay(300, () -> {
+        h.runAfterDelay(150, () -> fill(h, heating, diesel, 90));
+        h.runAfterDelay(350, () -> {
             h.assertTrue(heating.reading(13)==100 && heating.reading(5)==100, "blocked existing salt heating");
             for (Plant p : blocked) {
                 var saved = p.saveWithoutMetadata();
                 p.load(new Plant(p.getBlockPos(), p.getBlockState()).saveWithoutMetadata());
                 p.load(saved);
-                h.assertTrue(p.reading(1)==0 && p.reading(13)==250 && p.frozen.getStackInSlot(0).getCount()==64,
+                h.assertTrue(p.reading(1)==0 && p.reading(13)==280 && p.frozen.getStackInSlot(0).getCount()==64,
                     "lost frozen backlog on reload "+p.kind);
                 var salt = new FluidStack(p.batch.input(), 100);
                 var input = port(p, Direction.NORTH);
                 h.assertTrue(input.fill(salt, IFluidHandler.FluidAction.SIMULATE)==0 && input.fill(salt, EXECUTE)==0,
                     "salt bypassed full output "+p.kind);
             }
-            fill(h, burner, diesel, 10); // Enough to heat a return, too little to melt the full slot.
-            fill(h, boiler, Fluids.WATER, 100);
+            fill(h, burner, diesel, 8); // Just below the 9 mB melting charge.
+            fill(h, boiler, Fluids.WATER, 35);
         });
-        h.runAfterDelay(320, () -> {
-            h.assertTrue(burner.reading(3)==10 && burner.reading(1)==0 && burner.salt.getStackInSlot(0).getCount()==64,
+        h.runAfterDelay(370, () -> {
+            h.assertTrue(burner.reading(3)==8 && burner.reading(1)==0 && burner.salt.getStackInSlot(0).getCount()==64,
                 "insufficient fuel consumed against backpressure");
             for (Plant p : blocked) p.frozen.extractItem(0, 3, false);
         });
-        h.runAfterDelay(322, () -> {
+        h.runAfterDelay(372, () -> {
             for (Plant p : blocked) {
-                h.assertTrue(p.frozen.getStackInSlot(0).getCount()==63 && p.reading(13)==50, "failed to refill "+p.kind);
-                fill(h, p, p.batch.input(), 100);
+                h.assertTrue(p.frozen.getStackInSlot(0).getCount()==63 && p.reading(13)==80, "failed to refill "+p.kind);
+                fill(h, p, p.batch.input(), p.batch.amount());
             }
+            fill(h, burner, diesel, 82);
         });
-        h.runAfterDelay(345, () -> {
+        h.runAfterDelay(395, () -> {
             for (Plant p : blocked)
-                h.assertTrue(p.reading(1)==0 && p.reading(5)==100 && p.reading(13)==50
+                h.assertTrue(p.reading(1)==0 && p.reading(5)==p.batch.yieldAmount() && p.reading(13)==80
                     && p.frozen.getStackInSlot(0).getCount()==63, "salt imbalance after restart "+p.kind);
-            h.assertTrue(boiler.reading(7)==100, "missing boiler return after restart");
+            h.assertTrue(boiler.reading(7)==140, "missing boiler return after restart");
             h.succeed();
         });
     }
@@ -341,69 +379,99 @@ public final class PowerGameTests {
         Plant[] towers = {natural, fan};
         var enhanced = EnumSet.noneOf(Kind.class);
         for (Plant p : towers) {
-            int base = p == natural ? 300 : 150;
-            fill(h, p, WARM.get(), base * 3 / 2);
+            fill(h, p, WARM.get(), 450);
             fill(h, p, Fluids.WATER, 25);
         }
+        power(fan).receiveEnergy(240, false);
         h.onEachTick(() -> {
             for (Plant p : towers) if (p.reading(17) != 0) {
-                h.assertTrue(p.running() && h.getTick() < 44 && p.reading(3)==0, "stale water boost flag "+p.kind);
+                h.assertTrue(p.running() && h.getTick() < 22 && p.reading(3)==0, "stale water boost flag "+p.kind);
                 enhanced.add(p.kind);
             }
         });
         h.runAfterDelay(22, () -> {
-            h.assertTrue(fan.reading(1)==225 && fan.reading(3)==25 && fan.reading(5)==0,
-                "unpowered fan consumed coolant or water");
-            power(fan).receiveEnergy(240, false);
-        });
-        h.runAfterDelay(44, () -> {
             for (Plant p : towers) {
-                int wet = p == natural ? 450 : 225;
-                h.assertTrue(enhanced.contains(p.kind) && p.reading(1)==0 && p.reading(3)==0 && p.reading(5)==wet
-                    && p.reading(8)==0 && p.reading(17)==0, "wet batch imbalance "+p.kind);
-                fill(h, p, WARM.get(), wet);
+                h.assertTrue(enhanced.contains(p.kind) && p.reading(1)==0 && p.reading(3)==0 && p.reading(5)==450
+                    && power(p).getEnergyStored()==0 && p.reading(17)==0, "wet batch imbalance "+p.kind);
+                fill(h, p, WARM.get(), 300);
                 fill(h, p, Fluids.WATER, 24);
             }
             power(fan).receiveEnergy(240, false);
         });
+        h.runAfterDelay(44, () -> {
+            for (Plant p : towers) {
+                h.assertTrue(p.reading(1)==0 && p.reading(3)==24 && p.reading(5)==750
+                    && power(p).getEnergyStored()==0, "partial water did not fall back "+p.kind);
+                // Allow a single dry batch in the output. The natural tower cannot fit a wet batch.
+                var snapshot = p.saveWithoutMetadata();
+                snapshot.put("tank2", new FluidStack(COOL.get(), 15700).writeToNBT(new CompoundTag()));
+                p.load(snapshot);
+                fill(h, p, WARM.get(), 450);
+            }
+            fill(h, natural, Fluids.WATER, 1);
+            power(fan).receiveEnergy(240, false);
+        });
         h.runAfterDelay(66, () -> {
             for (Plant p : towers) {
-                int base = p == natural ? 300 : 150;
-                h.assertTrue(p.reading(1)==base/2 && p.reading(3)==24 && p.reading(5)==base*5/2
-                    && p.reading(8)==0, "partial water did not fall back "+p.kind);
-                fill(h, p, Fluids.WATER, 1);
-                fill(h, p, WARM.get(), base/2);
+                h.assertTrue(p.reading(1)==150 && p.reading(3)==(p==natural ? 25 : 24) && p.reading(5)==16000
+                    && power(p).getEnergyStored()==0, "output space did not fall back "+p.kind);
+                fill(h, p, WARM.get(), 300);
             }
+            fill(h, fan, Fluids.WATER, 1);
             power(fan).receiveEnergy(240, false);
         });
         h.runAfterDelay(88, () -> {
-            for (Plant p : towers) {
-                int base = p == natural ? 300 : 150;
-                h.assertTrue(p.reading(1)==0 && p.reading(3)==25 && p.reading(5)==base*7/2
-                    && p.reading(8)==0, "insufficient warm coolant wasted water "+p.kind);
-                // Set up exactly one dry batch of room in the output tank.
-                var snapshot = p.saveWithoutMetadata();
-                snapshot.put("tank2", new FluidStack(COOL.get(), 16000-base).writeToNBT(new CompoundTag()));
-                p.load(snapshot);
-                fill(h, p, WARM.get(), base*3/2);
-            }
-            power(fan).receiveEnergy(240, false);
-        });
-        h.runAfterDelay(110, () -> {
-            for (Plant p : towers) {
-                int base = p == natural ? 300 : 150;
-                h.assertTrue(p.reading(1)==base/2 && p.reading(3)==25 && p.reading(5)==16000
-                    && p.reading(8)==0, "output space did not fall back "+p.kind);
-                fill(h, p, WARM.get(), base);
-            }
-            power(fan).receiveEnergy(240, false);
-        });
-        h.runAfterDelay(132, () -> {
             for (Plant p : towers)
-                h.assertTrue(!p.running() && p.reading(1)==(p==natural ? 450 : 225) && p.reading(3)==25
-                    && p.reading(5)==16000 && p.reading(8)==(p==natural ? 0 : 240), "blocked tower consumed inputs "+p.kind);
+                h.assertTrue(!p.running() && p.reading(1)==450 && p.reading(3)==25
+                    && p.reading(5)==16000 && power(p).getEnergyStored()==(p==natural ? 0 : 240),
+                    "blocked tower consumed inputs "+p.kind);
             h.succeed();
         });
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=100)
+    public static void fanSpeedAndPassiveCooling(GameTestHelper h) {
+        Plant dry = machine(h, ELECTRIC_COOLING_TOWER, 4);
+        Plant wet = machine(h, ELECTRIC_COOLING_TOWER, 10);
+        Plant auto = machine(h, ELECTRIC_COOLING_TOWER, 16);
+        Plant limited = machine(h, ELECTRIC_COOLING_TOWER, 22);
+        fill(h, dry, WARM.get(), 50);
+        fill(h, wet, WARM.get(), 75);
+        fill(h, wet, Fluids.WATER, 25);
+        fill(h, auto, WARM.get(), 150);
+        power(auto).receiveEnergy(240, false);
+        fill(h, limited, WARM.get(), 300);
+        power(limited).receiveEnergy(120, false);
+        var seen = new java.util.HashSet<Plant>();
+        h.onEachTick(() -> {
+            for (Plant p : new Plant[]{dry, wet, auto, limited}) {
+                if (!p.running() || !seen.add(p)) continue;
+                if (p==dry) h.assertTrue(p.reading(5)==50 && p.reading(17)==0, "dry passive rate");
+                if (p==wet) h.assertTrue(p.reading(5)==75 && p.reading(3)==0 && p.reading(17)==1, "wet passive rate");
+                if (p==auto) h.assertTrue(p.reading(5)==150 && power(p).getEnergyStored()==144, "fan load scaling");
+                if (p==limited) h.assertTrue(p.reading(5)==175 && power(p).getEnergyStored()==0, "half-power fan rate");
+            }
+            if (seen.size()==4) h.succeed();
+        });
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=70)
+    public static void liquidHeatingValues(GameTestHelper h) {
+        String[] names = {"biodiesel", "ethanol", "creosote"};
+        int[] costs = {90, 180, 360};
+        for (int i=0; i<names.length; ++i) {
+            Plant p = machine(h, LIQUID_COMBUSTOR, 4+6*i);
+            var fuel = ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering", names[i]));
+            fill(h, p, SALT.get(), 100);
+            fill(h, p, fuel, costs[i]-1);
+            h.runAfterDelay(20, () -> {
+                h.assertTrue(p.reading(1)==100 && p.reading(5)==0, "accepted short fuel charge "+fuel);
+                fill(h, p, fuel, 1);
+            });
+            h.runAfterDelay(40, () -> h.assertTrue(p.reading(1)==0 && p.reading(3)==0 && p.reading(5)==100,
+                "wrong fuel cost "+fuel));
+        }
+        h.runAfterDelay(45, h::succeed);
     }
 
     @GameTest(template="power_lab", timeoutTicks=100)
@@ -412,27 +480,36 @@ public final class PowerGameTests {
         Plant gas = machine(h, GAS_COMBUSTOR, 9);
         Plant lp = machine(h, LP_TURBINE, 14);
         Plant tower = machine(h, ELECTRIC_COOLING_TOWER, 20);
+        Plant hp = machine(h, HP_TURBINE, 26);
         fill(h, liquid, SALT.get(), 100);
         fill(h, gas, SALT.get(), 100);
-        fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")),10);
-        fill(h, gas, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","acetaldehyde")),15);
-        fill(h, lp, LP.get(), 100);
-        fill(h, tower, WARM.get(), 150);
+        fill(h, liquid, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","biodiesel")),90);
+        fill(h, gas, ForgeRegistries.FLUIDS.getValue(new ResourceLocation("immersiveengineering","acetaldehyde")),135);
+        fill(h, lp, LP.get(), 1200);
+        fill(h, lp, COOL.get(), 99);
+        fill(h, hp, HP.get(), 840);
         var inlet = h.getLevel().getBlockEntity(tower.getBlockPos().offset(0,2,1))
             .getCapability(ForgeCapabilities.ENERGY, Direction.UP).orElseThrow(IllegalStateException::new);
+        double base = IIConfig.SERVER.steamTurbineGenerator.get();
         h.runAfterDelay(20, () -> {
             for (Plant p : new Plant[]{liquid, gas}) {
                 var hot = port(p,Direction.NORTH).drain(100,EXECUTE);
-                h.assertTrue(hot.getAmount()==100 && hot.getFluid()==HOT.get(), "fuel failure "+p.kind);
+                h.assertTrue(hot.getAmount()==100 && hot.getFluid()==HOT.get() && p.reading(3)==0, "fuel failure "+p.kind);
             }
-            h.assertTrue(power(lp).getEnergyStored()==0 && port(lp,Direction.NORTH).getFluidInTank(0).getAmount()==100, "ran dry");
-            h.assertTrue(port(tower,Direction.NORTH).getFluidInTank(0).getAmount()==150,"fan ran without energy");
-            fill(h, lp, COOL.get(), 100);
+            h.assertTrue(power(lp).getEnergyStored()==(int)(1200*base*2) && lp.reading(1)==0 && lp.reading(3)==99
+                && lp.reading(5)==25 && lp.reading(7)==0, "dry LP batch imbalance");
+            h.assertTrue(power(hp).getEnergyStored()==0 && hp.reading(1)==840 && hp.reading(5)==0, "HP ran dry");
+            fill(h, lp, COOL.get(), 1);
+            fill(h, lp, LP.get(), 1680);
+            fill(h, hp, COOL.get(), 50);
             h.getLevel().destroyBlock(tower.getBlockPos().above(), false);
             h.assertTrue(tower.isRemoved() && inlet.receiveEnergy(240, false)==0, "broken tower still accepts power");
         });
         h.runAfterDelay(40, () -> {
-            h.assertTrue(power(lp).getEnergyStored()==lp.batch.energy(),"failed restart");
+            h.assertTrue(power(lp).getEnergyStored()==(int)(1200*base*2)+(int)(1680*base*3)
+                && lp.reading(5)==60 && lp.reading(7)==100 && lp.reading(3)==0, "failed LP cooled restart");
+            h.assertTrue(power(hp).getEnergyStored()==(int)(840*base*9)
+                && hp.reading(5)==1680 && hp.reading(7)==50, "failed HP cooled restart");
             h.assertTrue(inlet.receiveEnergy(240, false)==0, "stale tower contact revived");
             h.succeed();
         });

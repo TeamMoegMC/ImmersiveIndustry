@@ -11,18 +11,18 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** Coordinates match the north-facing OBJ: pixels from controller centre X, floor Y, front Z. */
 final class PlantEffects {
-    static float speed(Power.Kind kind) {
-        return switch (kind) {
+    static float speed(Plant plant) {
+        return switch (plant.kind) {
             case HP_TURBINE -> 11;
             case LP_TURBINE -> 7;
-            case ELECTRIC_COOLING_TOWER -> 9;
+            case ELECTRIC_COOLING_TOWER -> 9 * plant.fanSpeed;
             default -> 0;
         };
     }
 
     static void tick(Level level, BlockPos pos, BlockState state, Plant plant) {
         if (!state.getValue(PlantBlock.FORMED) || !plant.running()) return;
-        plant.rotorPhase = (plant.rotorPhase + speed(plant.kind)) % 360;
+        plant.rotorPhase = (plant.rotorPhase + speed(plant)) % 360;
         RandomSource rng = level.random;
         Direction front = state.getValue(HorizontalDirectionalBlock.FACING);
         int tick = (int)(level.getGameTime() + pos.asLong()) & 63;

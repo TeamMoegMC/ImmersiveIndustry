@@ -9,7 +9,7 @@ import net.minecraftforge.items.SlotItemHandler;
 final class PlantMenu extends AbstractContainerMenu {
     static final int FLAME_HEIGHT = 12;
     final Plant plant;
-    final SimpleContainerData readings = new SimpleContainerData(19);
+    final SimpleContainerData readings = new SimpleContainerData(24);
     final boolean combustor, solid;
     final Slot saltSlot;
     private final int playerStart;
@@ -27,6 +27,11 @@ final class PlantMenu extends AbstractContainerMenu {
         }
         addDataSlots(readings);
         refresh();
+    }
+
+    // Menu data uses signed shorts on the wire. Power and remaining heat need two slots.
+    int combined(int low, int high) {
+        return (readings.get(low) & 0xffff) | (readings.get(high) << 16);
     }
 
     private void refresh() {
