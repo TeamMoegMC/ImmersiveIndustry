@@ -1,7 +1,9 @@
 package com.teammoeg.immersiveindustry.content.power;
 
 import blusunrize.immersiveengineering.api.IETags;
+import blusunrize.immersiveengineering.api.fluid.IFluidPipe;
 import blusunrize.immersiveengineering.api.utils.CapabilityReference;
+import blusunrize.immersiveengineering.common.blocks.metal.FluidPipeBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
@@ -118,7 +120,7 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
                 if (socket != null && side == socket.outward(getBlockState().getValue(FACING))) {
                     boolean matches = switch (socket.channel()) {
                         case POWER_IN, POWER_OUT -> cap == ForgeCapabilities.ENERGY;
-                        case SALT, FUEL, RECOVERY -> cap == ForgeCapabilities.ITEM_HANDLER;
+                        case SALT, FUEL -> cap == ForgeCapabilities.ITEM_HANDLER;
                         case INPUT, SECOND, OUTPUT, RETURN -> cap == ForgeCapabilities.FLUID_HANDLER;
                         case REDSTONE -> false;
                     };
@@ -135,7 +137,7 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
             Plant p = controller();
             if (p == null) return null;
             var c = channel(p);
-            return c == SALT ? p.salt : c == FUEL ? p.fuel : c == RECOVERY ? p.frozen : null;
+            return c == SALT ? p.salt : c == FUEL ? p.fuel : null;
         }
 
         public int getSlots() { return 1; }
@@ -212,10 +214,19 @@ final class PlantTerminal extends PlantPart implements EntityBlock {
             var socket = socket(p);
             if (socket == null) return;
             if (socket.channel() == OUTPUT || socket.channel() == RETURN) {
+                Direction face = socket.outward(getBlockState().getValue(FACING));
                 if (fluidTarget == null)
-                    fluidTarget = CapabilityReference.forNeighbor(this, ForgeCapabilities.FLUID_HANDLER,
-                        socket.outward(getBlockState().getValue(FACING)));
-                p.terminalPort(socket.channel()).pushTo(fluidTarget);
+                    fluidTarget = CapabilityReference.forNeighbor(this, ForgeCapabilities.FLUID_HANDLER, face);
+                var source = p.terminalPort(socket.channel());
+                if (p.kind == Power.Kind.HP_TURBINE && socket.channel() == OUTPUT && fluidTarget.isPresent()
+                        && level.getBlockEntity(worldPosition.relative(face)) instanceof FluidPipeBlockEntity) {
+                    // Exhaust pressure belongs only to the copy entering an IE pipe, never the shared tank.
+                    FluidStack steam = source.drain(IFluidPipe.AMOUNT_PRESSURIZED, FluidAction.SIMULATE);
+                    if (steam.isEmpty()) return;
+                    steam.getOrCreateTag().putBoolean(IFluidPipe.NBT_PRESSURIZED, true);
+                    int accepted = fluidTarget.get().fill(steam, FluidAction.EXECUTE);
+                    if (accepted > 0) source.drain(accepted, FluidAction.EXECUTE);
+                } else source.pushTo(fluidTarget);
                 return;
             }
             if (socket.channel() != POWER_OUT) return;

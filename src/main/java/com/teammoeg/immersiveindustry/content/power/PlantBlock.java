@@ -76,11 +76,12 @@ final class PlantBlock extends BaseEntityBlock {
             layout.release(level, pos, state);
         if (!level.isClientSide && !state.is(next.getBlock()) && level.getBlockEntity(pos) instanceof Plant plant) {
             popResource(level, pos, plant.fuel.getStackInSlot(0));
-            popResource(level, pos, plant.salt.getStackInSlot(0));
-            if (!plant.batch.isCombustor()) popResource(level, pos, plant.frozen.getStackInSlot(0));
-            int limit = plant.frozen.getSlotLimit(0);
-            for (int n = plant.bufferedSaltItems(); n > 0; n -= limit)
-                popResource(level, pos, new ItemStack(Power.FROZEN_SALT.get(), Math.min(n, limit)));
+            if (plant.batch.isCombustor()) {
+                popResource(level, pos, plant.salt.getStackInSlot(0));
+                int limit = plant.salt.getSlotLimit(0);
+                for (int n = plant.bufferedSaltItems(); n > 0; n -= limit)
+                    popResource(level, pos, new ItemStack(Power.FROZEN_SALT.get(), Math.min(n, limit)));
+            }
         }
         super.onRemove(state, level, pos, next, moving);
     }

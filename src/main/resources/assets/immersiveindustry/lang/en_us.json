@@ -6,7 +6,6 @@
   "plant.ii.cooled": "Running with coolant",
   "plant.ii.passive": "Natural draft",
   "plant.ii.frozen_progress": "Solidified salt inside: %s mB (%s units + %s mB)",
-  "plant.ii.salt_blocked": "Salt intake paused. Extract solidified salt at the front of the boiler.",
   "plant.ii.salt_slot": "Solid salt input",
   "plant.ii.solid_title": "Solid Firebox",
   "plant.ii.solid_fuel": "Solid fuel input",

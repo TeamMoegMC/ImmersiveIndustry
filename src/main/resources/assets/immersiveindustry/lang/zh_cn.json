@@ -6,7 +6,6 @@
   "plant.ii.cooled": "冷却液充足",
   "plant.ii.passive": "自然通风",
   "plant.ii.frozen_progress": "内部凝固盐 %s mB（%s 份，余 %s mB）",
-  "plant.ii.salt_blocked": "进盐已暂停，请从锅炉正面的回收口取出凝固盐。",
   "plant.ii.salt_slot": "固体盐槽",
   "plant.ii.solid_title": "固体燃烧室",
   "plant.ii.solid_fuel": "固体燃料槽",

@@ -69,7 +69,9 @@ class PlantPart extends Block {
         BlockPos root = origin(state, pos);
         if (!level.hasChunkAt(root)) return;
         BlockState controller = level.getBlockState(root);
-        if (belongs(state, controller)) ((PlantBlock)controller.getBlock()).layout.release(level, root, controller);
+        if (!belongs(state, controller)) return;
+        var layout = ((PlantBlock)controller.getBlock()).layout;
+        if (!layout.migratesPart(state, next)) layout.release(level, root, controller);
     }
 
     // Recover an orphan if its controller was removed while this chunk was unloaded.

@@ -17,7 +17,7 @@ enum PlantStructure {
     SOLID_BURNER(3, 3, combustorPorts(true)),
     FLUID_BURNER(3, 3, combustorPorts(false)),
     BOILER(4, 4, new Socket(3, EAST, INPUT), new Socket(8, WEST, RETURN),
-        new Socket(24, EAST, SECOND), new Socket(52, UP, OUTPUT), new Socket(2, NORTH, RECOVERY)),
+        new Socket(24, EAST, SECOND), new Socket(52, UP, OUTPUT)),
     LOW_TURBINE(5, 3, turbinePorts(false)),
     HIGH_TURBINE(5, 3, turbinePorts(true)),
     // The natural tower's front water inlet is on the controller itself (82).
@@ -39,19 +39,26 @@ enum PlantStructure {
         return ports.toArray(Socket[]::new);
     }
 
+    private static final int OLD_BOILER_SALT_OUTLET = 2;
+    // Positions as seen from behind the turbine.
+    private static final int REAR_RIGHT = 27, REAR_CENTER = 28, REAR_LEFT = 29;
+
     private static Socket[] turbinePorts(boolean high) {
         var ports = new java.util.ArrayList<Socket>();
         ports.add(new Socket(34, UP, INPUT));
         ports.add(new Socket(24, EAST, SECOND));
         ports.add(new Socket(26, WEST, RETURN));
-        ports.add(new Socket(28, SOUTH, OUTPUT));
+        if (high) {
+            ports.add(new Socket(REAR_RIGHT, SOUTH, OUTPUT));
+            ports.add(new Socket(REAR_LEFT, SOUTH, OUTPUT));
+        } else ports.add(new Socket(REAR_CENTER, SOUTH, OUTPUT));
         ports.add(new Socket(39, UP, POWER_OUT));
         if (high) ports.add(new Socket(40, UP, POWER_OUT));
         ports.add(new Socket(41, UP, POWER_OUT));
         return ports.toArray(Socket[]::new);
     }
 
-    enum Channel { SALT, FUEL, RECOVERY, INPUT, SECOND, OUTPUT, RETURN, POWER_OUT, POWER_IN, REDSTONE }
+    enum Channel { SALT, FUEL, INPUT, SECOND, OUTPUT, RETURN, POWER_OUT, POWER_IN, REDSTONE }
 
     // Faces in the model with its controller pointing north.
     record Socket(int index, Direction face, Channel channel) {
@@ -173,10 +180,27 @@ enum PlantStructure {
         return (socket(index) != null ? Power.TERMINAL.get() : Power.PART.get()).defaultBlockState().setValue(FACING, front).setValue(PlantPart.INDEX, index);
     }
 
+    // Older HP turbines used the centre outlet, with or without the left outlet.
+    boolean migratesPart(BlockState old, BlockState replacement) {
+        if (this == BOILER && old.is(Power.TERMINAL.get()))
+            return old.getValue(PlantPart.INDEX) == OLD_BOILER_SALT_OUTLET
+                && replacement == part(old.getValue(FACING), OLD_BOILER_SALT_OUTLET);
+        if (this != HIGH_TURBINE || !(old.getBlock() instanceof PlantPart)) return false;
+        int index = old.getValue(PlantPart.INDEX);
+        boolean legacy = switch (index) {
+            case REAR_RIGHT, REAR_LEFT -> old.is(Power.PART.get());
+            case REAR_CENTER -> old.is(Power.TERMINAL.get());
+            default -> false;
+        };
+        return legacy && replacement == part(old.getValue(FACING), index);
+    }
+
     boolean check(Level level, BlockPos origin, Direction front, Player builder) {
         return checkParts(level, origin, front, (pos, i) -> {
             BlockState state = level.getBlockState(pos);
-            return builder == null ? state == part(front, i) : state.is(material(i)) && level.mayInteract(builder, pos);
+            if (builder != null) return state.is(material(i)) && level.mayInteract(builder, pos);
+            BlockState expected = part(front, i);
+            return state == expected || (migratesPart(state, expected) && level.setBlockAndUpdate(pos, expected));
         });
     }
 
@@ -216,7 +240,9 @@ enum PlantStructure {
         for (int i = start; i < end; i++) {
             if (!contains(i)) continue;
             BlockPos p = origin.offset(offset(front, i));
-            if (level.hasChunkAt(p) && level.getBlockState(p) == part(front, i))
+            if (!level.hasChunkAt(p)) continue;
+            BlockState current = level.getBlockState(p), expected = part(front, i);
+            if (current == expected || migratesPart(current, expected))
                 level.setBlockAndUpdate(p, material(i).defaultBlockState());
         }
     }

@@ -42,10 +42,6 @@ record PlantBatch(Kind kind, Fluid input, int amount, Fluid second, int cost,
         return kind == Kind.SOLID_COMBUSTOR || kind == Kind.LIQUID_COMBUSTOR || kind == Kind.GAS_COMBUSTOR;
     }
 
-    boolean hasSalt() {
-        return isCombustor() || kind == Kind.LP_BOILER || kind == Kind.HP_BOILER;
-    }
-
     boolean acceptsFuel(Fluid fluid) {
         return kind == Kind.LIQUID_COMBUSTOR && fluid.is(LIQUID)
             || kind == Kind.GAS_COMBUSTOR && fluid.is(GAS);

@@ -104,7 +104,7 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
                     tooltip.set(title, fuelGauge && !tanks[index].isEmpty()
                         ? Component.translatable("plant.ii.filled_fuel_tank", tankName, tooltip.get(title))
                         : tankName);
-                    if (batch.hasSalt() && index == (menu.combustor ? 0 : 3))
+                    if (menu.combustor && index == 0)
                         saltTooltip(tooltip::add);
                 }
             });
@@ -204,7 +204,7 @@ final class PlantScreen extends IIContainerScreen<PlantMenu> {
                 amount % unit).withStyle(ChatFormatting.GRAY));
         }
         if (menu.readings.get(14) != 0)
-            add.accept(Component.translatable(menu.combustor ? "plant.ii.shared_salt_blocked" : "plant.ii.salt_blocked")
+            add.accept(Component.translatable("plant.ii.shared_salt_blocked")
                 .withStyle(ChatFormatting.GOLD));
     }
 

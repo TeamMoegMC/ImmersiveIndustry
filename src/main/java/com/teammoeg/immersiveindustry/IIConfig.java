@@ -134,9 +134,9 @@ public class IIConfig {
             gasFuelMb = mb(builder, "gasFuelMb", 135, "Tagged gas fuel per heating batch.");
             meltingRatio = builder.comment("Fuel needed to melt solid salt as a fraction of the heating cost.")
                 .worldRestart().defineInRange("meltingRatio", 0.1, 0d, 16d);
-            idleTicks = builder.comment("Idle game ticks before ordinary molten salt first solidifies. Hot salt does not solidify.")
+            idleTicks = builder.comment("Idle game ticks before molten salt first solidifies in a combustor. Boiler salt stays liquid.")
                 .worldRestart().defineInRange("idleTicks", 2400, 1, Integer.MAX_VALUE / 100);
-            freezeTicks = builder.comment("Game ticks between subsequent solidification batches.")
+            freezeTicks = builder.comment("Game ticks between subsequent solidification batches in a combustor.")
                 .worldRestart().defineInRange("freezeTicks", 100, 1, Integer.MAX_VALUE / 100);
 
             lpBoilerSalt = mb(builder, "lpBoilerSalt", 100, "Hot salt used and returned as molten salt per LP boiler batch.");

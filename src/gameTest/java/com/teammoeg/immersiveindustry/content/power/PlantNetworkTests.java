@@ -9,6 +9,7 @@ import net.minecraft.core.*;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
@@ -17,12 +18,14 @@ import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.fluids.capability.IFluidHandler;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import static com.teammoeg.immersiveindustry.content.power.Power.*;
 import static com.teammoeg.immersiveindustry.content.power.Power.Kind.*;
 import static com.teammoeg.immersiveindustry.content.power.PowerGameTests.*;
 import static net.minecraft.core.Direction.*;
+import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 import static net.minecraftforge.fluids.capability.IFluidHandler.FluidAction.*;
 
 @GameTestHolder(IIMain.MODID)
@@ -115,7 +118,7 @@ public final class PlantNetworkTests {
                     boolean power = false, items = false, fluids = false;
                     switch (socket.channel()) {
                         case POWER_IN, POWER_OUT -> power = open;
-                        case SALT, FUEL, RECOVERY -> items = open;
+                        case SALT, FUEL -> items = open;
                         case INPUT, SECOND, OUTPUT, RETURN -> fluids = open;
                         case REDSTONE -> {}
                     }
@@ -191,6 +194,79 @@ public final class PlantNetworkTests {
             }
         }
         h.succeed();
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=2700)
+    public static void idleBoilersKeepLiquidSalt(GameTestHelper h) {
+        int finish = 25 + PlantBatch.idleTicks() + PlantBatch.freezeTicks();
+        for (Kind kind : new Kind[]{LP_BOILER, HP_BOILER}) {
+            var p = machine(h, kind, new BlockPos(kind==LP_BOILER ? 5 : 15, 1, 2));
+            var root = p.getBlockPos();
+            var front = root.west(2);
+            h.assertTrue(h.getLevel().getBlockState(front).is(PART.get()) && h.getLevel().getBlockEntity(front)==null
+                    && p.itemPorts().getSlots()==0 && new PlantMenu(0, h.makeMockSurvivalPlayer().getInventory(), p).slots.size()==36,
+                "unexpected boiler item port or slot " + kind);
+            fill(h, p, HOT.get(), p.batch.amount()+50);
+            fill(h, p, Fluids.WATER, p.batch.cost());
+            h.runAfterDelay(25, () -> {
+                h.assertTrue(!p.running() && p.reading(7)==p.batch.returnAmount(), "missing initial salt return " + kind);
+                p.load(p.saveWithoutMetadata());
+            });
+            h.runAfterDelay(finish, () -> {
+                var returned = fluid(h, root.offset(-2,0,2), WEST).drain(PlantBatch.tankCapacity(), EXECUTE);
+                h.assertTrue(returned.getFluid()==SALT.get() && returned.getAmount()==p.batch.returnAmount()
+                        && p.reading(1)==50 && p.reading(5)==p.batch.yieldAmount() && p.reading(13)==0 && p.reading(14)==0,
+                    "idle boiler lost hot salt, liquid return or steam " + kind);
+            });
+        }
+        h.runAfterDelay(finish+1, h::succeed);
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=60)
+    public static void legacyBoilerRecovery(GameTestHelper h) {
+        var level = h.getLevel();
+        for (Kind kind : new Kind[]{LP_BOILER, HP_BOILER}) {
+            var p = machine(h, kind, new BlockPos(kind==LP_BOILER ? 5 : 15, 1, 2));
+            var root = p.getBlockPos();
+            var front = root.west(2);
+            var formed = level.getBlockState(root);
+            // Recreate the former item terminal without dismantling the multiblock.
+            level.setBlockAndUpdate(root, formed.setValue(PlantBlock.FORMED, false));
+            level.setBlockAndUpdate(front, TERMINAL.get().defaultBlockState().setValue(FACING, NORTH).setValue(PlantPart.INDEX, 2));
+            level.setBlockAndUpdate(root, formed);
+            int capacity = PlantBatch.tankCapacity();
+            int initial = kind==LP_BOILER ? 100 : capacity-50;
+            var saved = p.saveWithoutMetadata();
+            var frozen = new ItemStackHandler(1);
+            frozen.setStackInSlot(0, new ItemStack(FROZEN_SALT.get(), 2));
+            saved.put("frozen", frozen.serializeNBT());
+            saved.putInt("frozenRemainder", 40);
+            saved.putInt("idleSaltTicks", PlantBatch.freezeTicks()-1);
+            saved.putBoolean("repeatFreeze", true);
+            saved.put("tank3", new FluidStack(SALT.get(), initial).writeToNBT(new CompoundTag()));
+            p.load(saved);
+            int total = initial + 2*PlantBatch.saltMb() + 40;
+            int first = Math.min(capacity, total);
+            var outlet = fluid(h, root.offset(-2,0,2), WEST);
+            h.runAfterDelay(15, () -> {
+                h.assertTrue(level.getBlockEntity(root)==p && level.getBlockState(root)==formed
+                        && level.getBlockState(front).is(PART.get()) && level.getBlockEntity(front)==null,
+                    "legacy boiler terminal was not replaced in place " + kind);
+                var upgraded = p.saveWithoutMetadata();
+                h.assertTrue(!upgraded.contains("frozen") && !upgraded.contains("frozenRemainder")
+                        && !upgraded.contains("idleSaltTicks") && !upgraded.contains("repeatFreeze")
+                        && p.reading(13)==0 && p.reading(14)==0, "legacy freeze state survived " + kind);
+                p.load(upgraded);
+                h.assertTrue(outlet.drain(new FluidStack(SALT.get(), capacity), EXECUTE).getAmount()==first,
+                    "legacy liquid return was lost " + kind);
+            });
+            h.runAfterDelay(30, () -> {
+                p.load(p.saveWithoutMetadata());
+                h.assertTrue(outlet.drain(new FluidStack(SALT.get(), capacity), EXECUTE).getAmount()==total-first,
+                    "legacy overflow lost or duplicated on reload " + kind);
+            });
+        }
+        h.runAfterDelay(31, h::succeed);
     }
 
     @GameTest(template="power_lab", timeoutTicks=180)
@@ -274,25 +350,97 @@ public final class PlantNetworkTests {
             var side = face.getOpposite();
             for (int n=0; n<3 && sink.getSideConfig(side)!=IOSideConfig.INPUT; n++) sink.toggleSide(side,null);
             sink.tank.setCapacity(37);
-            String label = kind + " " + front + " " + socket.channel();
+            boolean shared = kind == HP_TURBINE && !returned;
+            int remaining = 100 - (shared ? 2 : 1) * 37;
+            String label = kind + " " + front + " " + socket.channel() + " " + i;
             h.runAfterDelay(2, () -> {
                 h.assertTrue(sink.tank.getFluid().getFluid()==material && sink.tank.getFluidAmount()==37
-                    && source.drain(100, SIMULATE).getAmount()==63, "partial transfer " + label);
+                    && source.drain(100, SIMULATE).getAmount()==remaining, "partial transfer " + label);
                 sink.tank.drain(37, EXECUTE);
                 sink.tank.fill(new FluidStack(Fluids.LAVA, 1), EXECUTE);
             });
             h.runAfterDelay(4, () -> {
-                h.assertTrue(sink.tank.getFluidAmount()==1 && source.drain(100, EXECUTE).getAmount()==63,
+                h.assertTrue(sink.tank.getFluidAmount()==1
+                        && source.drain(100, shared ? SIMULATE : EXECUTE).getAmount()==remaining,
                     "rejected fluid lost or external drain blocked " + label);
             });
         }
-        h.assertTrue(receivers.size()==(plant.batch.returned()==null ? 1 : 2), "missing output " + kind);
+        int expected = kind == HP_TURBINE ? 3 : plant.batch.returned()==null ? 1 : 2;
+        h.assertTrue(receivers.size()==expected, "wrong output count " + kind);
         plant.load(saved);
         h.runAfterDelay(5, () -> {
+            if (kind == HP_TURBINE) {
+                h.assertTrue(level.getBlockState(root.offset(PlantStructure.offset(front, 28))).is(PART.get()),
+                    "centre must be a plain casing " + front);
+                var first = fluid(h, root.offset(PlantStructure.offset(front, 27)), front.getOpposite());
+                var second = fluid(h, root.offset(PlantStructure.offset(front, 29)), front.getOpposite());
+                h.assertTrue(second.drain(100, EXECUTE).getAmount()==26 && first.drain(100, SIMULATE).isEmpty(),
+                    "exhaust outlets must share a single tank " + front);
+            }
             for (var pos : receivers) level.removeBlock(pos, false);
             level.removeBlock(root, false);
             for (int i=layout.start; i<layout.end; i++) if (layout.contains(i))
                 level.removeBlock(root.offset(PlantStructure.offset(front, i)), false);
+        });
+    }
+
+    private static Plant legacyExhaust(GameTestHelper h, int x, boolean dual) {
+        var level = h.getLevel();
+        var plant = machine(h, HP_TURBINE, new BlockPos(x, 1, 2));
+        var root = plant.getBlockPos();
+        var formed = level.getBlockState(root);
+        level.setBlockAndUpdate(root, formed.setValue(PlantBlock.FORMED, false));
+        var casing = PART.get().defaultBlockState().setValue(FACING, NORTH);
+        var terminal = TERMINAL.get().defaultBlockState().setValue(FACING, NORTH);
+        level.setBlockAndUpdate(root.offset(0, 1, 4), casing.setValue(PlantPart.INDEX, 27));
+        level.setBlockAndUpdate(root.offset(-1, 1, 4), terminal.setValue(PlantPart.INDEX, 28));
+        if (!dual) level.setBlockAndUpdate(root.offset(-2, 1, 4), casing.setValue(PlantPart.INDEX, 29));
+        level.setBlockAndUpdate(root, formed);
+        var saved = plant.saveWithoutMetadata();
+        saved.put("tank2", new FluidStack(LP.get(), 4680).writeToNBT(new CompoundTag()));
+        plant.load(saved);
+        return plant;
+    }
+
+    @GameTest(template="power_lab", timeoutTicks=60)
+    public static void highPressureExhaust(GameTestHelper h) {
+        var level = h.getLevel();
+        var original = legacyExhaust(h, 6, false);
+        var plant = legacyExhaust(h, 14, true);
+        var first = plant.getBlockPos().offset(0, 1, 4);
+        var second = first.west(2);
+        h.runAfterDelay(12, () -> {
+            for (var turbine : new Plant[]{original, plant}) {
+                var root = turbine.getBlockPos();
+                h.assertTrue(level.getBlockEntity(root)==turbine && level.getBlockState(root).getValue(PlantBlock.FORMED)
+                        && turbine.reading(5)==4680, "legacy turbine lost its controller or stored steam");
+                fluid(h, root.offset(0, 1, 4), SOUTH);
+                fluid(h, root.offset(-2, 1, 4), SOUTH);
+                h.assertTrue(level.getBlockState(root.offset(-1, 1, 4)).is(PART.get())
+                        && level.getBlockEntity(root.offset(-1, 1, 4))==null, "former centre outlet is still active");
+            }
+            var dest = first.south(2);
+            level.setBlockAndUpdate(dest, ie("fluid_placer"));
+            var sink = (FluidPlacerBlockEntity)level.getBlockEntity(dest);
+            for (int n=0; n<3 && sink.getSideConfig(NORTH)!=IOSideConfig.INPUT; n++) sink.toggleSide(NORTH,null);
+            sink.tank.setCapacity(8000);
+            pipe(h, first.south());
+        });
+        h.runAfterDelay(13, () -> {
+            h.assertTrue(plant.reading(5)==3680, "one unpumped IE pipe should receive 1000 mB/t, left " + plant.reading(5));
+            pipe(h, first.west().south());
+            pipe(h, second.south());
+        });
+        h.runAfterDelay(14, () -> {
+            h.assertTrue(plant.reading(5)==1680, "two unpumped IE pipes should receive 2000 mB/t, left " + plant.reading(5));
+            h.assertTrue(!fluid(h, second, SOUTH).drain(2000, SIMULATE).hasTag(), "pressure leaked into the source");
+        });
+        h.runAfterDelay(15, () -> {
+            var sink = (FluidPlacerBlockEntity)level.getBlockEntity(first.south(2));
+            h.assertTrue(plant.reading(5)==0 && sink.tank.getFluidAmount()==4680
+                    && sink.tank.getFluid().getFluid()==LP.get() && !sink.tank.getFluid().hasTag(),
+                "last exhaust batch lost, duplicated or tagged in transit");
+            h.succeed();
         });
     }
 
@@ -334,9 +482,10 @@ public final class PlantNetworkTests {
             var root = turbine.getBlockPos();
             int x = turbine==hp ? 14 : 19;
             outlet(h,root.offset(-2,1,3),WEST,pumped);
-            outlet(h,root.offset(-1,1,4),SOUTH,pumped);
+            int exhaustX = turbine==hp ? 0 : -1;
+            outlet(h,root.offset(exhaustX,1,4),SOUTH,pumped);
             branch(h,x-3,2,6,false);
-            branch(h,x-1,2,8,false);
+            branch(h,x+exhaustX,2,8,false);
             branch(h,x-1,5,4,true);
             branch(h,x+1,3,6,false);
         }
