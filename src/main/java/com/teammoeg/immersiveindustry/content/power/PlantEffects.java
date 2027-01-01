@@ -35,7 +35,7 @@ final class PlantEffects {
             }
             case LIQUID_COMBUSTOR -> {
                 if (tick % 5 == 0)
-                    emit(level, pos, front, ParticleTypes.SMOKE, -23, 23, 0, .022, .012);
+                    emit(level, pos, front, ParticleTypes.SMOKE, -23, 27, 0, .022, .012);
             }
             case GAS_COMBUSTOR -> {
                 if (tick % 6 == 0)
@@ -58,14 +58,20 @@ final class PlantEffects {
                     emit(level, pos, front, ParticleTypes.CLOUD, 1, 49, 31, .05, 0);
             }
             case COOLING_TOWER -> {
-                if (tick % 2 == 0) {
-                    double a = rng.nextDouble() * Math.PI * 2;
-                    double radius = rng.nextDouble() * 22;
-                    emit(level, pos, front, ParticleTypes.CLOUD, radius * Math.cos(a), 113,
-                        40 + radius * Math.sin(a), .085, 0);
+                // Start the plume six pixels below the rim, concentrated toward the centre.
+                for (int i = 0; i < 2; i++) {
+                    double angle = rng.nextDouble() * Math.PI * 2;
+                    double radius = rng.nextDouble() * 16;
+                    emit(level, pos, front, ParticleTypes.CLOUD, radius * Math.cos(angle), 106,
+                        40 + radius * Math.sin(angle), .085, 0);
                 }
-                if (tick % 4 == 0)
-                    emit(level, pos, front, ParticleTypes.FALLING_WATER, rng.nextBoolean() ? -17 : 17, 14, 6, -.025, 0);
+                if (tick % 4 == 0) {
+                    // Keep the drops inside the 3x3 opening between the tower supports.
+                    double angle = rng.nextDouble() * Math.PI * 2;
+                    double radius = Math.sqrt(rng.nextDouble()) * 22;
+                    emit(level, pos, front, ParticleTypes.FALLING_WATER, radius * Math.cos(angle), 14,
+                        40 + radius * Math.sin(angle), -.025, 0);
+                }
             }
             case ELECTRIC_COOLING_TOWER -> {
                 if (tick % 4 == 0)

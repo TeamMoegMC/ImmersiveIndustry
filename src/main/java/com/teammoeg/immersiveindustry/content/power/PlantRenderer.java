@@ -44,7 +44,7 @@ final class PlantRenderer implements BlockEntityRenderer<Plant> {
             }
             case LIQUID_COMBUSTOR -> {
                 if (on) for (int i=0; i<3; i++)
-                    fire(pose, detail, -29, 13+4*i, .96f, 11, 1, time+3*i, false, overlay);
+                    fire(pose, detail, -29, 17+4*i, .96f, 11, 1, time+3*i, false, overlay);
             }
             case GAS_COMBUSTOR -> {
                 if (on) {
